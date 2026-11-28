@@ -302,7 +302,8 @@ ul {
   border-color: var(--color-accent);
 }
 
-.field input.is-invalid {
+.field input.is-invalid,
+.field select.is-invalid {
   border-color: var(--priority-high);
 }
 
@@ -624,6 +625,14 @@ ul {
 .badge--high {
   color: var(--priority-high);
   background: var(--priority-high-bg);
+}
+.badge--invalid {
+  color: var(--priority-high);
+  background: var(--priority-high-bg);
+}
+.badge--repeat {
+  color: var(--color-accent);
+  background: var(--color-surface-2);
 }
 
 .badge--due {
