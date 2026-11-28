@@ -21,6 +21,7 @@ No build step, no `npm install`, no server required.
 - **Edit** any task in-place — the form switches to edit mode
 - **Delete** tasks with an animated removal
 - **Toggle** completion status with the checkbox
+- **Repeat** tasks daily, weekly, monthly, or every custom number of days; completing one creates its next occurrence
 - **Clear completed** removes all finished tasks at once
 - **Validation** prevents empty-title submissions with an inline error message
 
@@ -35,6 +36,7 @@ No build step, no `npm install`, no server required.
 
 ### Drag & drop
 - Reorder tasks by dragging them up or down the list
+- Reordering with a filter or search keeps hidden tasks in their existing positions
 - Order persists across page reloads via `localStorage`
 
 ### Dark / Light mode
@@ -89,12 +91,13 @@ Each task is stored as a plain JSON object:
   "description": "Check the auth branch before standup",
   "priority":    "high",
   "dueDate":     "2026-06-20",
+  "recurrence":  { "frequency": "monthly", "dayOfMonth": 20 },
   "completed":   false,
   "createdDate": "2026-06-16T08:30:00.000Z"
 }
 ```
 
-The full array is stored under the key `taskline_tasks` in `localStorage`. The selected theme is stored under `taskline_theme`.
+Tasks are stored under the key `taskline_tasks` in a versioned object (`{ "version": 2, "tasks": [...] }`). Existing unversioned task arrays are migrated automatically when loaded, so saved tasks remain available after the recurring-task model change. The selected theme is stored under `taskline_theme`.
 
 ---
 
