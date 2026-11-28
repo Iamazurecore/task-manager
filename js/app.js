@@ -136,6 +136,20 @@ class TaskApp {
         document.getElementById('titleError')
       );
     });
+
+    document.getElementById('taskRecurrence').addEventListener('change', () => {
+      this._updateRecurrenceControls();
+      this.ui.clearFieldError(
+        document.getElementById('taskRecurrence'),
+        document.getElementById('recurrenceError')
+      );
+    });
+    document.getElementById('taskDueDate').addEventListener('input', () => {
+      this.ui.clearFieldError(
+        document.getElementById('taskDueDate'),
+        document.getElementById('dueDateError')
+      );
+    });
   }
 
   /* ========================================================
@@ -183,11 +197,25 @@ class TaskApp {
 
   /** Reads the form fields and returns a plain data object. */
   _readForm() {
+    const frequency = document.getElementById('taskRecurrence').value;
+    const dueDate = document.getElementById('taskDueDate').value;
+    const recurrence = frequency
+      ? {
+          frequency,
+          ...(frequency === 'custom'
+            ? { intervalDays: Number(document.getElementById('taskRecurrenceInterval').value) }
+            : {}),
+          ...(frequency === 'monthly'
+            ? { dayOfMonth: Number(dueDate.slice(-2)) }
+            : {}),
+        }
+      : null;
     return {
       title: document.getElementById('taskTitle').value.trim(),
       description: document.getElementById('taskDescription').value.trim(),
       priority: document.getElementById('taskPriority').value,
-      dueDate: document.getElementById('taskDueDate').value,
+      dueDate,
+      recurrence,
     };
   }
 
@@ -195,8 +223,14 @@ class TaskApp {
   _validateForm(data) {
     const titleInput = document.getElementById('taskTitle');
     const titleError = document.getElementById('titleError');
+    const dueDateInput = document.getElementById('taskDueDate');
+    const dueDateError = document.getElementById('dueDateError');
+    const recurrenceInput = document.getElementById('taskRecurrence');
+    const recurrenceError = document.getElementById('recurrenceError');
 
     this.ui.clearFieldError(titleInput, titleError);
+    this.ui.clearFieldError(dueDateInput, dueDateError);
+    this.ui.clearFieldError(recurrenceInput, recurrenceError);
 
     if (!data.title) {
       this.ui.showFieldError(titleInput, titleError, 'Please enter a task title.');
@@ -207,6 +241,28 @@ class TaskApp {
     if (data.title.length > 120) {
       this.ui.showFieldError(titleInput, titleError, 'Title must be 120 characters or fewer.');
       titleInput.focus();
+      return false;
+    }
+
+    if (data.recurrence && !data.dueDate) {
+      this.ui.showFieldError(dueDateInput, dueDateError, 'Choose a due date for a recurring task.');
+      dueDateInput.focus();
+      return false;
+    }
+
+    if (
+      data.recurrence &&
+      data.recurrence.frequency === 'custom' &&
+      (!Number.isInteger(data.recurrence.intervalDays) ||
+        data.recurrence.intervalDays < 1 ||
+        data.recurrence.intervalDays > 3650)
+    ) {
+      this.ui.showFieldError(
+        recurrenceInput,
+        recurrenceError,
+        'Choose a repeat interval from 1 to 3650 days.'
+      );
+      document.getElementById('taskRecurrenceInterval').focus();
       return false;
     }
 
@@ -235,6 +291,15 @@ class TaskApp {
       document.getElementById('taskTitle'),
       document.getElementById('titleError')
     );
+    this.ui.clearFieldError(
+      document.getElementById('taskRecurrence'),
+      document.getElementById('recurrenceError')
+    );
+    this.ui.clearFieldError(
+      document.getElementById('taskDueDate'),
+      document.getElementById('dueDateError')
+    );
+    this._updateRecurrenceControls();
 
     document.getElementById('submitBtnLabel').textContent = 'Add task';
     document.getElementById('submitBtn')
@@ -254,6 +319,7 @@ class TaskApp {
       description: data.description,
       priority: data.priority,
       dueDate: data.dueDate,
+      recurrence: data.recurrence,
       completed: false,
       createdDate: nowISO(),
     };
@@ -303,6 +369,13 @@ class TaskApp {
     document.getElementById('taskDescription').value = task.description;
     document.getElementById('taskPriority').value = task.priority;
     document.getElementById('taskDueDate').value = task.dueDate || '';
+    document.getElementById('taskRecurrence').value =
+      task.recurrence && task.recurrence.frequency ? task.recurrence.frequency : '';
+    document.getElementById('taskRecurrenceInterval').value =
+      task.recurrence && task.recurrence.frequency === 'custom'
+        ? task.recurrence.intervalDays
+        : 1;
+    this._updateRecurrenceControls();
 
     document.getElementById('submitBtnLabel').textContent = 'Save changes';
     document.getElementById('submitBtn')
@@ -325,6 +398,7 @@ class TaskApp {
         description: data.description,
         priority: data.priority,
         dueDate: data.dueDate,
+        recurrence: data.recurrence,
       })
     );
     if (!saved) return;
@@ -351,9 +425,16 @@ class TaskApp {
     if (!task) return;
 
     // FIX #3 (A1): stop here if the save failed, so the tick does not change.
-    const saved = this._trySave(() =>
-      this.storage.updateTask(this.tasks, taskId, { completed: !task.completed })
-    );
+    const saved = this._trySave(() => {
+      if (!task.completed && task.recurrence && task.dueDate) {
+        const nextTask = createNextOccurrence(task);
+        if (!nextTask) {
+          throw new Error('The next recurring task could not be created. Check its repeat settings.');
+        }
+        return this.storage.completeRecurringTask(this.tasks, taskId, nextTask);
+      }
+      return this.storage.updateTask(this.tasks, taskId, { completed: !task.completed });
+    });
     if (!saved) {
       this._render();
       return;
@@ -361,6 +442,12 @@ class TaskApp {
 
     this._render();
     this.ui.showToast(task.completed ? 'Marked as active.' : 'Marked as complete.');
+  }
+
+  /** Shows the custom interval input only when that repeat option is selected. */
+  _updateRecurrenceControls() {
+    const frequency = document.getElementById('taskRecurrence').value;
+    document.getElementById('customIntervalField').hidden = frequency !== 'custom';
   }
 
   /**
@@ -499,6 +586,7 @@ class TaskApp {
     list.addEventListener('dragend', (e) => {
       const item = e.target.closest('.task-item');
       if (item) item.classList.remove('is-dragging');
+      this.dragSrcId = null;
       // Clean up all drag-over indicators
       list.querySelectorAll('.is-drag-over').forEach((el) =>
         el.classList.remove('is-drag-over')
@@ -526,34 +614,45 @@ class TaskApp {
     list.addEventListener('drop', (e) => {
       e.preventDefault();
       const overItem = e.target.closest('.task-item');
-      if (!overItem || !this.dragSrcId) return;
+      if (!this.dragSrcId) return;
 
-      const targetId = overItem.dataset.id;
-      if (targetId === this.dragSrcId) return;
-
-      // Build new ID order from current DOM order, then swap
-      const visibleIds = [...list.querySelectorAll('.task-item')].map(
+      const visibleItems = [...list.querySelectorAll('.task-item')];
+      const visibleIds = visibleItems.map(
         (el) => el.dataset.id
       );
       const srcIndex = visibleIds.indexOf(this.dragSrcId);
-      const tgtIndex = visibleIds.indexOf(targetId);
+      if (srcIndex === -1) return;
 
-      if (srcIndex === -1 || tgtIndex === -1) return;
+      let insertionIndex;
+      if (overItem) {
+        const tgtIndex = visibleIds.indexOf(overItem.dataset.id);
+        if (tgtIndex === -1 || tgtIndex === srcIndex) return;
+        const bounds = overItem.getBoundingClientRect();
+        insertionIndex = tgtIndex + (e.clientY > bounds.top + bounds.height / 2 ? 1 : 0);
+      } else {
+        if (visibleItems.length === 0) return;
+        if (e.clientY <= visibleItems[0].getBoundingClientRect().top) {
+          insertionIndex = 0;
+        } else if (e.clientY >= visibleItems[visibleItems.length - 1].getBoundingClientRect().bottom) {
+          insertionIndex = visibleIds.length;
+        } else {
+          return;
+        }
+      }
 
-      // Swap in the visible list
-      visibleIds.splice(srcIndex, 1);
-      visibleIds.splice(tgtIndex, 0, this.dragSrcId);
+      const finalIndex = insertionIndex > srcIndex ? insertionIndex - 1 : insertionIndex;
+      const reorderedVisibleIds = moveIdToIndex(visibleIds, this.dragSrcId, finalIndex);
 
       // Reorder only the visible slots; filtered-out tasks stay in place.
       const orderedIds = reorderVisibleIds(
         this.tasks.map((task) => task.id),
-        visibleIds
+        reorderedVisibleIds
       );
 
       // FIX #3 (A1): if the save failed, redraw the list in its old order.
       const saved = this._trySave(() => this.storage.reorderTasks(this.tasks, orderedIds));
 
-      overItem.classList.remove('is-drag-over');
+      if (overItem) overItem.classList.remove('is-drag-over');
       if (!saved) {
         this._render();
         return;
