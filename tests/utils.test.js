@@ -14,6 +14,9 @@ const {
   capitalize,
   clamp,
   reorderVisibleIds,
+  moveIdToIndex,
+  nextDueDate,
+  createNextOccurrence,
 } = utils;
 
 describe('generateId', () => {
@@ -128,5 +131,65 @@ describe('reorderVisibleIds', () => {
       'visible-a',
       'visible-b',
     ])).toEqual(['hidden', 'visible-a', 'visible-b']);
+  });
+});
+
+describe('moveIdToIndex for filtered drag-and-drop', () => {
+  it('moves an item to the start or end without changing hidden task slots', () => {
+    const allIds = ['hidden-a', 'visible-a', 'hidden-b', 'visible-b', 'hidden-c'];
+    const visibleIds = ['visible-a', 'visible-b'];
+
+    expect(reorderVisibleIds(allIds, moveIdToIndex(visibleIds, 'visible-b', 0))).toEqual([
+      'hidden-a',
+      'visible-b',
+      'hidden-b',
+      'visible-a',
+      'hidden-c',
+    ]);
+    expect(reorderVisibleIds(allIds, moveIdToIndex(visibleIds, 'visible-a', 1))).toEqual([
+      'hidden-a',
+      'visible-b',
+      'hidden-b',
+      'visible-a',
+      'hidden-c',
+    ]);
+  });
+});
+
+describe('nextDueDate for recurring tasks', () => {
+  it('adds daily, weekly, and custom intervals as calendar days', () => {
+    expect(nextDueDate('2026-11-29', { frequency: 'daily' })).toBe('2026-11-30');
+    expect(nextDueDate('2026-11-29', { frequency: 'weekly' })).toBe('2026-12-06');
+    expect(nextDueDate('2026-11-29', { frequency: 'custom', intervalDays: 10 })).toBe('2026-12-09');
+  });
+
+  it('clamps a monthly recurrence to February while preserving its original day', () => {
+    expect(nextDueDate('2026-01-31', { frequency: 'monthly', dayOfMonth: 31 })).toBe('2026-02-28');
+    expect(nextDueDate('2024-01-31', { frequency: 'monthly', dayOfMonth: 31 })).toBe('2024-02-29');
+  });
+
+  it('rejects invalid dates and intervals', () => {
+    expect(nextDueDate('2026-02-30', { frequency: 'daily' })).toBeNull();
+    expect(nextDueDate('2026-11-29', { frequency: 'custom', intervalDays: 0 })).toBeNull();
+  });
+
+  it('creates an independent unfinished monthly occurrence', () => {
+    const task = {
+      id: 'rent',
+      title: 'Pay rent',
+      dueDate: '2026-01-31',
+      recurrence: { frequency: 'monthly', dayOfMonth: 31 },
+      completed: true,
+    };
+
+    const next = createNextOccurrence(task);
+
+    expect(next).toMatchObject({
+      title: 'Pay rent',
+      dueDate: '2026-02-28',
+      recurrence: task.recurrence,
+      completed: false,
+    });
+    expect(next.id).not.toBe(task.id);
   });
 });

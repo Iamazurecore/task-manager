@@ -149,6 +149,83 @@ function reorderVisibleIds(allIds, orderedVisibleIds) {
   );
 }
 
+/**
+ * Moves an ID to its final index in an ordered list.
+ * @param {Array<string>} ids
+ * @param {string} id
+ * @param {number} targetIndex
+ * @returns {Array<string>}
+ */
+function moveIdToIndex(ids, id, targetIndex) {
+  const sourceIndex = ids.indexOf(id);
+  if (sourceIndex === -1) return [...ids];
+
+  const reordered = [...ids];
+  reordered.splice(sourceIndex, 1);
+  const finalIndex = Math.max(0, Math.min(targetIndex, reordered.length));
+  reordered.splice(finalIndex, 0, id);
+  return reordered;
+}
+
+/**
+ * Calculates the next date for a recurring task, using calendar dates rather
+ * than timestamps so the result is independent of the local timezone.
+ * @param {string} dueDate - YYYY-MM-DD
+ * @param {Object} recurrence
+ * @returns {string|null}
+ */
+function nextDueDate(dueDate, recurrence) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dueDate || '');
+  if (!match || !recurrence) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month ||
+    date.getUTCDate() !== day
+  ) return null;
+
+  if (recurrence.frequency === 'daily') {
+    date.setUTCDate(date.getUTCDate() + 1);
+  } else if (recurrence.frequency === 'weekly') {
+    date.setUTCDate(date.getUTCDate() + 7);
+  } else if (recurrence.frequency === 'custom') {
+    const intervalDays = Number(recurrence.intervalDays);
+    if (!Number.isInteger(intervalDays) || intervalDays < 1 || intervalDays > 3650) return null;
+    date.setUTCDate(date.getUTCDate() + intervalDays);
+  } else if (recurrence.frequency === 'monthly') {
+    const monthDay = Number(recurrence.dayOfMonth) || day;
+    const nextMonth = new Date(Date.UTC(year, month + 1, 1));
+    const lastDay = new Date(Date.UTC(nextMonth.getUTCFullYear(), nextMonth.getUTCMonth() + 1, 0)).getUTCDate();
+    nextMonth.setUTCDate(Math.min(monthDay, lastDay));
+    return nextMonth.toISOString().slice(0, 10);
+  } else {
+    return null;
+  }
+
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * Creates the next uncompleted occurrence of a recurring task.
+ * @param {Object} task
+ * @returns {Object|null}
+ */
+function createNextOccurrence(task) {
+  const dueDate = nextDueDate(task.dueDate, task.recurrence);
+  if (!dueDate) return null;
+  return {
+    ...task,
+    id: generateId(),
+    dueDate,
+    completed: false,
+    createdDate: nowISO(),
+  };
+}
+
 /* Lets the automated tests load this file in Node. Browsers skip this block. */
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
@@ -163,5 +240,8 @@ if (typeof module !== 'undefined' && module.exports) {
     capitalize,
     clamp,
     reorderVisibleIds,
+    moveIdToIndex,
+    nextDueDate,
+    createNextOccurrence,
   };
 }

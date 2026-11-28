@@ -68,6 +68,14 @@ class TaskUI {
     }
 
     const overdue = !task.completed && isOverdue(task.dueDate);
+    const recurrenceLabel = task.recurrence && {
+      daily: 'Repeats daily',
+      weekly: 'Repeats weekly',
+      monthly: 'Repeats monthly',
+      custom: Number.isInteger(task.recurrence.intervalDays) && task.recurrence.intervalDays > 0
+        ? `Repeats every ${task.recurrence.intervalDays} days`
+        : '',
+    }[task.recurrence.frequency];
 
     li.innerHTML = `
       <button class="task-item__checkbox" type="button" aria-label="${task.completed ? 'Mark task as incomplete' : 'Mark task as complete'}" data-action="toggle">
@@ -81,6 +89,7 @@ class TaskUI {
         <div class="task-item__meta">
           <span class="badge badge--${task.priority}">${capitalize(task.priority)}</span>
           ${task.dueDate ? `<span class="badge badge--due ${overdue ? 'is-overdue' : ''}">${overdue ? 'Overdue · ' : 'Due '}${formatDate(task.dueDate)}</span>` : ''}
+          ${recurrenceLabel ? `<span class="badge badge--recurrence">${recurrenceLabel}</span>` : ''}
           <span class="badge badge--created">Created ${formatCreatedDate(task.createdDate)}</span>
         </div>
       </div>

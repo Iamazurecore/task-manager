@@ -5,6 +5,8 @@
 
 // FIX #3 (A1): a dedicated error type, so the app can tell a failed save
 // apart from any other problem and warn the user instead of pretending it worked.
+const TASK_DATA_VERSION = 2;
+
 class StorageError extends Error {
   constructor(message = 'Your change could not be saved. Browser storage may be full or blocked, so it will be lost if you refresh the page.') {
     super(message);
@@ -34,12 +36,36 @@ class TaskStorage {
       const raw = localStorage.getItem(this.storageKey);
       if (!raw) return [];
       const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return [];
-      return parsed;
+      if (Array.isArray(parsed)) return this._migrateTasks(parsed);
+      if (parsed && parsed.version === TASK_DATA_VERSION && Array.isArray(parsed.tasks)) {
+        return parsed.tasks;
+      }
+      if (parsed && parsed.version === 1 && Array.isArray(parsed.tasks)) {
+        return this._migrateTasks(parsed.tasks);
+      }
+      console.error('TaskStorage.loadTasks: unsupported or invalid task data format');
+      return [];
     } catch (error) {
       console.error('TaskStorage.loadTasks: failed to read tasks from localStorage', error);
       return [];
     }
+  }
+
+  /**
+   * Upgrades the original unversioned task array (version 1) to the current
+   * versioned format while preserving every saved task.
+   * @param {Array<Object>} tasks
+   * @returns {Array<Object>}
+   */
+  _migrateTasks(tasks) {
+    const migrated = tasks.map((task) => ({
+      ...task,
+      recurrence: task.recurrence || null,
+    }));
+    if (!this.saveTasks(migrated)) {
+      console.warn('TaskStorage.loadTasks: tasks were loaded, but their migration could not be saved');
+    }
+    return migrated;
   }
 
   /**
@@ -49,7 +75,10 @@ class TaskStorage {
    */
   saveTasks(tasks) {
     try {
-      localStorage.setItem(this.storageKey, JSON.stringify(tasks));
+      localStorage.setItem(this.storageKey, JSON.stringify({
+        version: TASK_DATA_VERSION,
+        tasks,
+      }));
       return true;
     } catch (error) {
       console.error('TaskStorage.saveTasks: failed to write tasks to localStorage', error);
@@ -139,6 +168,20 @@ class TaskStorage {
     );
     // FIX #3 (A1): was `this.saveTasks(updated); return updated;`, which ignored a failed save.
     return this._persist(updated);
+  }
+
+  /**
+   * Completes a recurring task and adds its next occurrence in one save.
+   * @param {Array<Object>} tasks
+   * @param {string} id
+   * @param {Object} nextTask
+   * @returns {Array<Object>}
+   */
+  completeRecurringTask(tasks, id, nextTask) {
+    const updated = tasks.map((task) =>
+      task.id === id ? { ...task, completed: true, recurrence: null } : task
+    );
+    return this._persist([nextTask, ...updated]);
   }
 
   /**
@@ -323,5 +366,5 @@ class TaskStorage {
 
 /* Lets the automated tests load this file in Node. Browsers skip this block. */
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { TaskStorage, StorageError };
+  module.exports = { TaskStorage, StorageError, TASK_DATA_VERSION };
 }

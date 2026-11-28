@@ -43,6 +43,23 @@ describe('loading tasks', () => {
     storage.saveTasks([task('a'), task('b')]);
     expect(storage.loadTasks().map((t) => t.id)).toEqual(['a', 'b']);
   });
+
+  it('migrates the original task array and writes the current data version', () => {
+    localStorage.setItem('taskline_tasks', JSON.stringify([task('legacy')]));
+
+    expect(storage.loadTasks()).toEqual([task('legacy', { recurrence: null })]);
+    expect(JSON.parse(localStorage.getItem('taskline_tasks'))).toMatchObject({
+      version: 2,
+      tasks: [{ id: 'legacy', recurrence: null }],
+    });
+  });
+
+  it('loads already-versioned data without changing it', () => {
+    const savedTasks = [task('current', { recurrence: { frequency: 'weekly' } })];
+    localStorage.setItem('taskline_tasks', JSON.stringify({ version: 2, tasks: savedTasks }));
+
+    expect(storage.loadTasks()).toEqual(savedTasks);
+  });
 });
 
 describe('changing tasks', () => {
@@ -56,6 +73,26 @@ describe('changing tasks', () => {
     const list = storage.updateTask([task('a'), task('b')], 'b', { completed: true });
     expect(list.find((t) => t.id === 'b').completed).toBe(true);
     expect(list.find((t) => t.id === 'a').completed).toBe(false);
+  });
+
+  it('completes a recurring task and saves its next occurrence together', () => {
+    const original = task('weekly', {
+      dueDate: '2026-11-29',
+      recurrence: { frequency: 'weekly' },
+    });
+    const next = {
+      ...original,
+      id: 'weekly-next',
+      dueDate: '2026-12-06',
+      completed: false,
+    };
+
+    const list = storage.completeRecurringTask([original], 'weekly', next);
+
+    expect(list.map((item) => item.id)).toEqual(['weekly-next', 'weekly']);
+    expect(list[0]).toMatchObject({ dueDate: '2026-12-06', completed: false });
+    expect(list[1]).toMatchObject({ completed: true, recurrence: null });
+    expect(storage.loadTasks()).toEqual(list);
   });
 
   it('deletes a task by ID', () => {
