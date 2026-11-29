@@ -140,6 +140,19 @@ describe('SyncService (#13)', () => {
     expect(storage.loadTasks().map((t) => t.id)).toEqual(['a']);
   });
 
+  it('rejects invalid task data returned by Supabase without saving it locally', async () => {
+    const invalidCloudTask = row('cloud', T2, { data: { priority: '<img>' } });
+    const { client, upsert } = fakeClient([invalidCloudTask]);
+    const sync = new SyncService(client, storage);
+    sync.resolveGuestTasks('user-1', true);
+
+    const result = await sync.syncNow('user-1');
+
+    expect(result.ok).toBe(false);
+    expect(storage.loadTasks()).toEqual([]);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
   it('does nothing in guest mode', async () => {
     const result = await new SyncService(null, storage).syncNow('user-1');
     expect(result.ok).toBe(false);
