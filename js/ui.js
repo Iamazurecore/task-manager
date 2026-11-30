@@ -3,6 +3,10 @@
    filters, toasts, empty states, and theme visuals.
    ======================================================== */
 
+const taskUIHelpers = typeof module !== 'undefined' && module.exports
+  ? { ...require('./utils.js'), ...require('./validation.js') }
+  : { capitalize, formatDate, formatCreatedDate, isOverdue, isValidDateOnly };
+
 class TaskUI {
   constructor() {
     // Cache frequently used DOM elements
@@ -59,29 +63,25 @@ class TaskUI {
   buildTaskElement(task) {
     const li = document.createElement('li');
     li.className = 'task-item';
-    li.dataset.id = task.id;
-    li.dataset.priority = task.priority;
+    li.dataset.id = String(task.id ?? '');
     li.draggable = true;
 
     if (task.completed) {
       li.classList.add('is-completed');
     }
 
-    const overdue = !task.completed && isOverdue(task.dueDate);
-
     li.innerHTML = `
-      <button class="task-item__checkbox" type="button" aria-label="${task.completed ? 'Mark task as incomplete' : 'Mark task as complete'}" data-action="toggle">
+      <button class="task-item__checkbox" type="button" data-action="toggle">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
       </button>
       <div class="task-item__body">
         <div class="task-item__title-row">
-          <span class="task-item__title">${escapeHTML(task.title)}</span>
+          <span class="task-item__title"></span>
         </div>
-        ${task.description ? `<p class="task-item__description">${escapeHTML(task.description)}</p>` : ''}
         <div class="task-item__meta">
-          <span class="badge badge--${task.priority}">${capitalize(task.priority)}</span>
-          ${task.dueDate ? `<span class="badge badge--due ${overdue ? 'is-overdue' : ''}">${overdue ? 'Overdue · ' : 'Due '}${formatDate(task.dueDate)}</span>` : ''}
-          <span class="badge badge--created">Created ${formatCreatedDate(task.createdDate)}</span>
+          <span class="badge"></span>
+          <span class="badge badge--due" hidden></span>
+          <span class="badge badge--created"></span>
         </div>
       </div>
       <div class="task-item__actions">
@@ -93,6 +93,44 @@ class TaskUI {
         </button>
       </div>
     `;
+
+    const checkbox = li.querySelector('[data-action="toggle"]');
+    checkbox.setAttribute('aria-label', task.completed ? 'Mark task as incomplete' : 'Mark task as complete');
+    li.querySelector('.task-item__title').textContent = String(task.title ?? '');
+
+    if (task.description) {
+      const description = document.createElement('p');
+      description.className = 'task-item__description';
+      description.textContent = String(task.description);
+      li.querySelector('.task-item__body').insertBefore(description, li.querySelector('.task-item__meta'));
+    }
+
+    const priority = task.priority == null ? '' : String(task.priority);
+    const safePriority = ['low', 'medium', 'high'].includes(priority) ? priority : 'invalid';
+    const priorityBadge = li.querySelector('.task-item__meta .badge');
+    priorityBadge.classList.add(`badge--${safePriority}`);
+    priorityBadge.textContent = taskUIHelpers.capitalize(priority);
+    li.dataset.priority = ['low', 'medium', 'high'].includes(priority) ? priority : '';
+
+    if (typeof task.dueDate === 'string' && taskUIHelpers.isValidDateOnly(task.dueDate)) {
+      const dueBadge = li.querySelector('.badge--due');
+      const overdue = !task.completed && taskUIHelpers.isOverdue(task.dueDate);
+      dueBadge.hidden = false;
+      dueBadge.classList.toggle('is-overdue', overdue);
+      dueBadge.textContent = `${overdue ? 'Overdue · ' : 'Due '}${taskUIHelpers.formatDate(task.dueDate)}`;
+    }
+
+    li.querySelector('.badge--created').textContent =
+      `Created ${taskUIHelpers.formatCreatedDate(String(task.createdDate ?? ''))}`;
+
+    if (task.recurrence && task.recurrence !== 'none') {
+      const repeatBadge = document.createElement('span');
+      repeatBadge.className = 'badge badge--repeat';
+      repeatBadge.textContent = task.recurrence === 'custom'
+        ? `Every ${Number(task.recurrenceInterval)} days`
+        : `Repeats ${taskUIHelpers.capitalize(String(task.recurrence))}`;
+      li.querySelector('.task-item__meta').appendChild(repeatBadge);
+    }
 
     return li;
   }
@@ -268,4 +306,8 @@ class TaskUI {
     inputEl.classList.remove('is-invalid');
     errorEl.textContent = '';
   }
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { TaskUI };
 }

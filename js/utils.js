@@ -135,6 +135,76 @@ function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
 
+/**
+ * Reorders the visible IDs in the full task order, preserving hidden slots.
+ * @param {Array<Object>} tasks
+ * @param {Array<string>} visibleIds
+ * @param {string} sourceId
+ * @param {string} targetId
+ * @param {boolean} insertAfter
+ * @returns {Array<string>|null}
+ */
+function reorderVisibleTaskIds(tasks, visibleIds, sourceId, targetId, insertAfter) {
+  if (sourceId === targetId || !visibleIds.includes(sourceId) || !visibleIds.includes(targetId)) {
+    return null;
+  }
+
+  const reorderedVisibleIds = visibleIds.slice();
+  reorderedVisibleIds.splice(reorderedVisibleIds.indexOf(sourceId), 1);
+  const targetIndex = reorderedVisibleIds.indexOf(targetId);
+  reorderedVisibleIds.splice(targetIndex + (insertAfter ? 1 : 0), 0, sourceId);
+
+  const visibleSet = new Set(visibleIds);
+  const orderedIds = tasks.map((task) => task.id);
+  const visiblePositions = [];
+  orderedIds.forEach((id, index) => {
+    if (visibleSet.has(id)) visiblePositions.push(index);
+  });
+  visiblePositions.forEach((position, index) => {
+    orderedIds[position] = reorderedVisibleIds[index];
+  });
+  return orderedIds;
+}
+
+/**
+ * Computes a recurring task's next date using calendar-day arithmetic.
+ * Monthly dates are clamped while preserving their original day when supplied.
+ * @param {string} dueDate
+ * @param {string} recurrence
+ * @param {number} interval
+ * @param {number|null} monthlyAnchorDay
+ * @returns {string}
+ */
+function nextRecurrenceDate(dueDate, recurrence, interval = 1, monthlyAnchorDay = null) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dueDate || '');
+  if (!match) throw new TypeError('A recurring task needs a valid due date.');
+
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month, day));
+  if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month || parsed.getUTCDate() !== day) {
+    throw new TypeError('A recurring task needs a valid due date.');
+  }
+
+  if (recurrence === 'monthly') {
+    const nextYear = year + Math.floor((month + 1) / 12);
+    const nextMonth = (month + 1) % 12;
+    const lastDay = new Date(Date.UTC(nextYear, nextMonth + 1, 0)).getUTCDate();
+    const anchorDay = Number.isInteger(monthlyAnchorDay) && monthlyAnchorDay >= 1 && monthlyAnchorDay <= 31
+      ? monthlyAnchorDay
+      : day;
+    return `${String(nextYear).padStart(4, '0')}-${String(nextMonth + 1).padStart(2, '0')}-${String(Math.min(anchorDay, lastDay)).padStart(2, '0')}`;
+  }
+
+  const days = recurrence === 'daily' ? 1 : recurrence === 'weekly' ? 7 : interval;
+  if (!Number.isInteger(days) || days < 1 || days > 365) {
+    throw new TypeError('Recurrence interval must be between 1 and 365 days.');
+  }
+  const next = new Date(Date.UTC(year, month, day + days));
+  return `${String(next.getUTCFullYear()).padStart(4, '0')}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-${String(next.getUTCDate()).padStart(2, '0')}`;
+}
+
 /* Lets the automated tests load this file in Node. Browsers skip this block. */
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
@@ -148,5 +218,7 @@ if (typeof module !== 'undefined' && module.exports) {
     debounce,
     capitalize,
     clamp,
+    reorderVisibleTaskIds,
+    nextRecurrenceDate,
   };
 }
