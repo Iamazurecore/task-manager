@@ -17,13 +17,13 @@ No build step, no `npm install`, no server required.
 ## Features
 
 ### Task management
-- **Add** tasks with a title, description, priority, due date, and optional repeat schedule
+- **Add** tasks with a title, description, priority, and due date
 - **Edit** any task in-place — the form switches to edit mode
 - **Delete** tasks with an animated removal
-- **Toggle** completion status with the checkbox; completing a recurring task creates its next occurrence
+- **Toggle** completion status with the checkbox
+- **Repeat** tasks daily, weekly, monthly, or every custom number of days; completing one creates its next occurrence
 - **Clear completed** removes all finished tasks at once
-- **Validation** checks task fields, dates, recurrence settings, and stored task IDs before use
-- **Safe rendering** uses DOM text APIs for task data rather than inserting stored values into HTML
+- **Validation** prevents empty-title submissions with an inline error message
 
 ### Filtering & search
 - Filter by **All**, **Active**, or **Completed**
@@ -35,13 +35,9 @@ No build step, no `npm install`, no server required.
 - **Completion ring** — animated circular progress indicator showing the percentage done
 
 ### Drag & drop
-- Reorder tasks by dragging them up or down the list; filtered-out tasks keep their original positions
+- Reorder tasks by dragging them up or down the list
+- Reordering with a filter or search keeps hidden tasks in their existing positions
 - Order persists across page reloads via `localStorage`
-
-### Recurring tasks
-- Choose daily, weekly, monthly, or a custom interval of 1–365 days
-- Repeating tasks require a due date; monthly dates that do not exist in the next month are clamped while retaining the original day for later months
-- Completing a repeating task and creating its next occurrence are saved together
 
 ### Dark / Light mode
 - Toggle between themes with the button in the top-right corner
@@ -74,7 +70,6 @@ week2-task-manager/
 │
 ├── js/
 │   ├── utils.js        # Stateless helper functions (IDs, dates, escaping…)
-│   ├── validation.js   # Task schema, priority, ID, date, and recurrence validation
 │   ├── storage.js      # TaskStorage class — all localStorage operations
 │   ├── ui.js           # TaskUI class — all DOM rendering
 │   └── app.js          # TaskApp class — main controller (events, state, CRUD)
@@ -96,21 +91,13 @@ Each task is stored as a plain JSON object:
   "description": "Check the auth branch before standup",
   "priority":    "high",
   "dueDate":     "2026-06-20",
+  "recurrence":  { "frequency": "monthly", "dayOfMonth": 20 },
   "completed":   false,
-  "createdDate": "2026-06-16T08:30:00.000Z",
-  "recurrence":  "none"
+  "createdDate": "2026-06-16T08:30:00.000Z"
 }
 ```
 
-Tasks with recurrence set to `daily`, `weekly`, or `monthly` repeat at that interval. Custom tasks also store `recurrenceInterval`, the number of days between occurrences. Monthly tasks retain `recurrenceAnchorDay` so a short month does not shift later occurrences. Older tasks without recurrence data remain valid.
-
-The full array is stored under the key `taskline_tasks` in `localStorage`. The selected theme is stored under `taskline_theme`.
-
-Invalid or duplicate task records found while loading are reported and skipped without rewriting the original stored data. Writes and cloud replacements reject invalid task lists.
-
-## Tests
-
-Run the automated tests with `npm test`. The suite covers filtered ordering, task validation and rendering, recurrence date calculations and completion, storage, and existing application behavior.
+Tasks are stored under the key `taskline_tasks` in a versioned object (`{ "version": 2, "tasks": [...] }`). Existing unversioned task arrays are migrated automatically when loaded, so saved tasks remain available after the recurring-task model change. The selected theme is stored under `taskline_theme`.
 
 ---
 
@@ -118,10 +105,9 @@ Run the automated tests with `npm test`. The suite covers filtered ordering, tas
 
 | Module | Responsibility |
 |---|---|
-| `utils.js` | Pure functions with no side-effects: `generateId`, date helpers, drag-ordering, recurrence calculation, and more. |
-| `validation.js` | Shared validation for task shape, IDs, priorities, dates, and recurrence rules. |
-| `storage.js` | `TaskStorage` wraps localStorage reads/writes, validates saved task arrays, and saves recurring completions atomically. |
-| `ui.js` | `TaskUI` owns all DOM mutations and renders task-provided values through safe DOM APIs. |
+| `utils.js` | Pure functions with no side-effects: `generateId`, `formatDate`, `isOverdue`, `escapeHTML`, `debounce`, etc. Loaded first, no dependencies. |
+| `storage.js` | `TaskStorage` class wraps every `localStorage` read/write. All methods return updated state so the caller always has the latest truth. |
+| `ui.js` | `TaskUI` class owns all DOM mutations: rendering the task list, updating the stats dashboard, showing toasts, applying themes, and managing validation feedback. |
 | `app.js` | `TaskApp` class is the orchestrator. It holds `this.tasks` (the in-memory task array) and `this.activeFilter` / `this.searchTerm` state, binds all events, and calls `_render()` after any mutation. |
 
 ---

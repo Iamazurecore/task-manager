@@ -3,6 +3,7 @@
    filters, toasts, empty states, and theme visuals.
    ======================================================== */
 
+// FIX A5: helpers come from globals in the browser, or from require() in the tests.
 const taskUIHelpers = typeof module !== 'undefined' && module.exports
   ? { ...require('./utils.js'), ...require('./validation.js') }
   : { capitalize, formatDate, formatCreatedDate, isOverdue, isValidDateOnly };
@@ -63,6 +64,8 @@ class TaskUI {
   buildTaskElement(task) {
     const li = document.createElement('li');
     li.className = 'task-item';
+    // FIX A5: every stored value is written with textContent or checked against
+    // an allow-list, so a crafted value can never be read as HTML.
     li.dataset.id = String(task.id ?? '');
     li.draggable = true;
 
@@ -94,8 +97,9 @@ class TaskUI {
       </div>
     `;
 
-    const checkbox = li.querySelector('[data-action="toggle"]');
-    checkbox.setAttribute('aria-label', task.completed ? 'Mark task as incomplete' : 'Mark task as complete');
+    li.querySelector('[data-action="toggle"]').setAttribute(
+      'aria-label', task.completed ? 'Mark task as incomplete' : 'Mark task as complete'
+    );
     li.querySelector('.task-item__title').textContent = String(task.title ?? '');
 
     if (task.description) {
@@ -106,11 +110,11 @@ class TaskUI {
     }
 
     const priority = task.priority == null ? '' : String(task.priority);
-    const safePriority = ['low', 'medium', 'high'].includes(priority) ? priority : 'invalid';
+    const knownPriority = ['low', 'medium', 'high'].includes(priority);
     const priorityBadge = li.querySelector('.task-item__meta .badge');
-    priorityBadge.classList.add(`badge--${safePriority}`);
+    priorityBadge.classList.add(`badge--${knownPriority ? priority : 'invalid'}`);
     priorityBadge.textContent = taskUIHelpers.capitalize(priority);
-    li.dataset.priority = ['low', 'medium', 'high'].includes(priority) ? priority : '';
+    li.dataset.priority = knownPriority ? priority : '';
 
     if (typeof task.dueDate === 'string' && taskUIHelpers.isValidDateOnly(task.dueDate)) {
       const dueBadge = li.querySelector('.badge--due');
@@ -120,17 +124,24 @@ class TaskUI {
       dueBadge.textContent = `${overdue ? 'Overdue · ' : 'Due '}${taskUIHelpers.formatDate(task.dueDate)}`;
     }
 
+    // B1 (Lahari): repeat label, also written as text.
+    const recurrenceLabel = task.recurrence && {
+      daily: 'Repeats daily',
+      weekly: 'Repeats weekly',
+      monthly: 'Repeats monthly',
+      custom: Number.isInteger(task.recurrence.intervalDays) && task.recurrence.intervalDays > 0
+        ? `Repeats every ${task.recurrence.intervalDays} days`
+        : '',
+    }[task.recurrence.frequency];
+    if (recurrenceLabel) {
+      const repeatBadge = document.createElement('span');
+      repeatBadge.className = 'badge badge--recurrence';
+      repeatBadge.textContent = recurrenceLabel;
+      li.querySelector('.task-item__meta').insertBefore(repeatBadge, li.querySelector('.badge--created'));
+    }
+
     li.querySelector('.badge--created').textContent =
       `Created ${taskUIHelpers.formatCreatedDate(String(task.createdDate ?? ''))}`;
-
-    if (task.recurrence && task.recurrence !== 'none') {
-      const repeatBadge = document.createElement('span');
-      repeatBadge.className = 'badge badge--repeat';
-      repeatBadge.textContent = task.recurrence === 'custom'
-        ? `Every ${Number(task.recurrenceInterval)} days`
-        : `Repeats ${taskUIHelpers.capitalize(String(task.recurrence))}`;
-      li.querySelector('.task-item__meta').appendChild(repeatBadge);
-    }
 
     return li;
   }
@@ -308,6 +319,7 @@ class TaskUI {
   }
 }
 
+/* Lets the automated tests load this file in Node. Browsers skip this block. */
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { TaskUI };
 }
