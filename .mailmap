@@ -1,0 +1,13 @@
+# .mailmap: shows one clear name per person in git log / git shortlog.
+# Format: Proper Name <email used in the commits>
+# Commits are not rewritten; Git only changes how names are displayed.
+# Issue #23.
+
+# CN7021 Group 11.f
+Gideon Momah <148707722+Iamazurecore@users.noreply.github.com>
+Lahari Talasila <laharitalasila2130@gmail.com>
+Ashritha Chilkuri <ashrithareddychilkuri@gmail.com>
+
+# Original author of Taskline (upstream project)
+Vishal <iamvishal9452@gmail.com>
+Vishal <iamvishal9451@gmail.com>
