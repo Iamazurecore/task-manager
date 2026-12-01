@@ -35,10 +35,9 @@ function track(target) {
     added.push([target, type, fn, options]);
     return original(type, fn, options);
   };
-  return original;
 }
-const restoreDocument = track(document);
-const restoreWindow = track(window);
+track(document);
+track(window);
 
 /** Puts a fresh copy of the page's <body> into the document. */
 export function loadPage() {
