@@ -3,7 +3,9 @@
    ======================================================== */
 
 const TASK_PRIORITIES = ['low', 'medium', 'high'];
-const TASK_RECURRENCES = ['none', 'daily', 'weekly', 'monthly', 'custom'];
+// Recurrence uses the B1 format from Lahari's branch: null, or
+// { frequency: 'daily' | 'weekly' | 'monthly' | 'custom', intervalDays?, dayOfMonth? }.
+const TASK_RECURRENCES = ['daily', 'weekly', 'monthly', 'custom'];
 
 function isValidDateOnly(value) {
   if (typeof value !== 'string') return false;
@@ -47,20 +49,23 @@ function validateTask(task) {
     return { valid: false, error: 'Task creation date is invalid.' };
   }
 
-  const recurrence = task.recurrence === undefined ? 'none' : task.recurrence;
-  if (!TASK_RECURRENCES.includes(recurrence)) {
-    return { valid: false, error: 'Task recurrence is invalid.' };
-  }
-  if (recurrence !== 'none' && !task.dueDate) {
-    return { valid: false, error: 'Recurring tasks must have a due date.' };
-  }
-  if (recurrence === 'custom' &&
-      (!Number.isInteger(task.recurrenceInterval) || task.recurrenceInterval < 1 || task.recurrenceInterval > 365)) {
-    return { valid: false, error: 'Custom recurrence interval must be between 1 and 365 days.' };
-  }
-  if (task.recurrenceAnchorDay !== undefined &&
-      (!Number.isInteger(task.recurrenceAnchorDay) || task.recurrenceAnchorDay < 1 || task.recurrenceAnchorDay > 31)) {
-    return { valid: false, error: 'Monthly recurrence anchor day is invalid.' };
+  const recurrence = task.recurrence;
+  if (recurrence !== undefined && recurrence !== null) {
+    if (typeof recurrence !== 'object' || Array.isArray(recurrence) ||
+        !TASK_RECURRENCES.includes(recurrence.frequency)) {
+      return { valid: false, error: 'Task recurrence is invalid.' };
+    }
+    // A missing due date is allowed here: the form already requires one, and
+    // Lahari's B1 code simply does not repeat such a task. Rejecting it on load
+    // would hide the task from the user.
+    if (recurrence.frequency === 'custom' &&
+        (!Number.isInteger(recurrence.intervalDays) || recurrence.intervalDays < 1 || recurrence.intervalDays > 3650)) {
+      return { valid: false, error: 'Custom recurrence interval must be between 1 and 3650 days.' };
+    }
+    if (recurrence.dayOfMonth !== undefined &&
+        (!Number.isInteger(recurrence.dayOfMonth) || recurrence.dayOfMonth < 1 || recurrence.dayOfMonth > 31)) {
+      return { valid: false, error: 'Monthly recurrence day is invalid.' };
+    }
   }
 
   return { valid: true, error: null };

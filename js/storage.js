@@ -3,12 +3,15 @@
    TaskStorage class for reuse and easy error handling.
    ======================================================== */
 
+// FIX #3 (A1): a dedicated error type, so the app can tell a failed save
+// apart from any other problem and warn the user instead of pretending it worked.
+const TASK_DATA_VERSION = 2;
+
+// FIX A3 (Ashritha): every task is checked before it is loaded or saved.
 const taskValidation = typeof module !== 'undefined' && module.exports
   ? require('./validation.js')
   : window.TaskValidation;
 
-// FIX #3 (A1): a dedicated error type, so the app can tell a failed save
-// apart from any other problem and warn the user instead of pretending it worked.
 class StorageError extends Error {
   constructor(message = 'Your change could not be saved. Browser storage may be full or blocked, so it will be lost if you refresh the page.') {
     super(message);
@@ -38,29 +41,67 @@ class TaskStorage {
       const raw = localStorage.getItem(this.storageKey);
       if (!raw) return [];
       const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return [];
-      const validTasks = [];
-      const ids = new Set();
-      const rejected = [];
-      parsed.forEach((task, index) => {
-        const result = taskValidation.validateTask(task);
-        if (!result.valid) {
-          rejected.push(`Task at position ${index + 1}: ${result.error}`);
-        } else if (ids.has(task.id)) {
-          rejected.push(`Task at position ${index + 1}: duplicate task ID.`);
-        } else {
-          ids.add(task.id);
-          validTasks.push(task);
-        }
-      });
-      if (rejected.length > 0) {
-        console.error('TaskStorage.loadTasks: ignored invalid stored tasks', rejected);
+      if (Array.isArray(parsed)) return this._migrateTasks(parsed);
+      if (parsed && parsed.version === TASK_DATA_VERSION && Array.isArray(parsed.tasks)) {
+        return this._keepValidTasks(parsed.tasks).valid;
       }
-      return validTasks;
+      if (parsed && parsed.version === 1 && Array.isArray(parsed.tasks)) {
+        return this._migrateTasks(parsed.tasks);
+      }
+      console.error('TaskStorage.loadTasks: unsupported or invalid task data format');
+      return [];
     } catch (error) {
       console.error('TaskStorage.loadTasks: failed to read tasks from localStorage', error);
       return [];
     }
+  }
+
+  /**
+   * Upgrades the original unversioned task array (version 1) to the current
+   * versioned format while preserving every saved task.
+   * @param {Array<Object>} tasks
+   * @returns {Array<Object>}
+   */
+  _migrateTasks(tasks) {
+    const migrated = tasks.map((task) => (
+      task && typeof task === 'object' ? { ...task, recurrence: task.recurrence || null } : task
+    ));
+    const { valid, rejected } = this._keepValidTasks(migrated);
+    // Safety rule: if anything was rejected, do NOT rewrite storage. The bad
+    // entries stay on disk untouched (nothing is lost) and only the valid ones
+    // are shown. The upgrade is saved once every entry is valid.
+    if (rejected.length > 0) return valid;
+    if (!this.saveTasks(valid)) {
+      console.warn('TaskStorage.loadTasks: tasks were loaded, but their migration could not be saved');
+    }
+    return valid;
+  }
+
+  /**
+   * FIX A3: splits stored tasks into valid ones and rejected ones (invalid or
+   * duplicate ID). Rejected entries are logged, never shown.
+   * @param {Array<Object>} tasks
+   * @returns {{valid: Array<Object>, rejected: Array<string>}}
+   */
+  _keepValidTasks(tasks) {
+    const valid = [];
+    const rejected = [];
+    const ids = new Set();
+    tasks.forEach((task, index) => {
+      const result = taskValidation.validateTask(task);
+      if (!result.valid) {
+        rejected.push(`Task at position ${index + 1}: ${result.error}`);
+      } else if (ids.has(task.id)) {
+        rejected.push(`Task at position ${index + 1}: duplicate task ID.`);
+      } else {
+        ids.add(task.id);
+        valid.push(task);
+      }
+    });
+    if (rejected.length > 0) {
+      console.error('TaskStorage.loadTasks: ignored invalid stored tasks', rejected);
+    }
+    return { valid, rejected };
   }
 
   /**
@@ -69,13 +110,17 @@ class TaskStorage {
    * @returns {boolean} success flag
    */
   saveTasks(tasks) {
+    // FIX A3: never write task data that would fail to load again.
     const validation = taskValidation.validateTaskList(tasks);
     if (!validation.valid) {
       console.error('TaskStorage.saveTasks: refused invalid task data', validation.errors);
       return false;
     }
     try {
-      localStorage.setItem(this.storageKey, JSON.stringify(tasks));
+      localStorage.setItem(this.storageKey, JSON.stringify({
+        version: TASK_DATA_VERSION,
+        tasks,
+      }));
       return true;
     } catch (error) {
       console.error('TaskStorage.saveTasks: failed to write tasks to localStorage', error);
@@ -90,17 +135,26 @@ class TaskStorage {
    * @returns {Array<Object>} the same list, only once it is really saved
    */
   _persist(tasks) {
-    const validation = taskValidation.validateTaskList(tasks);
-    if (!validation.valid) {
-      throw new TypeError(`Task data is invalid: ${validation.errors.join(' ')}`);
-    }
     // FEAT #13: every task that is new or changed gets an updatedAt time, so
     // cloud sync can tell which copy of a task is the most recent.
     const stamped = this._stampChanges(tasks);
+    this._assertValid(stamped);
     if (!this.saveTasks(stamped)) {
       throw new StorageError();
     }
     return stamped;
+  }
+
+  /**
+   * FIX A3: bad data is a programming/sync problem, not a full disk, so it is
+   * reported as a TypeError rather than a StorageError.
+   * @param {Array<Object>} tasks
+   */
+  _assertValid(tasks) {
+    const validation = taskValidation.validateTaskList(tasks);
+    if (!validation.valid) {
+      throw new TypeError(`Task data is invalid: ${validation.errors.join(' ')}`);
+    }
   }
 
   /**
@@ -130,10 +184,7 @@ class TaskStorage {
    * @returns {Array<Object>}
    */
   replaceAll(tasks) {
-    const validation = taskValidation.validateTaskList(tasks);
-    if (!validation.valid) {
-      throw new TypeError(`Task data is invalid: ${validation.errors.join(' ')}`);
-    }
+    this._assertValid(tasks);
     if (!this.saveTasks(tasks)) {
       throw new StorageError();
     }
@@ -176,19 +227,16 @@ class TaskStorage {
   }
 
   /**
-   * Completes one task and adds its next recurring occurrence in one save.
+   * Completes a recurring task and adds its next occurrence in one save.
    * @param {Array<Object>} tasks
    * @param {string} id
    * @param {Object} nextTask
    * @returns {Array<Object>}
    */
-  completeTask(tasks, id, nextTask) {
+  completeRecurringTask(tasks, id, nextTask) {
     const updated = tasks.map((task) =>
-      task.id === id ? { ...task, completed: true } : task
+      task.id === id ? { ...task, completed: true, recurrence: null } : task
     );
-    if (updated.every((task) => task.id !== id)) {
-      throw new TypeError('The task to complete could not be found.');
-    }
     return this._persist([nextTask, ...updated]);
   }
 
@@ -374,5 +422,5 @@ class TaskStorage {
 
 /* Lets the automated tests load this file in Node. Browsers skip this block. */
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { TaskStorage, StorageError };
+  module.exports = { TaskStorage, StorageError, TASK_DATA_VERSION };
 }

@@ -136,73 +136,94 @@ function clamp(value, min, max) {
 }
 
 /**
- * Reorders the visible IDs in the full task order, preserving hidden slots.
- * @param {Array<Object>} tasks
- * @param {Array<string>} visibleIds
- * @param {string} sourceId
- * @param {string} targetId
- * @param {boolean} insertAfter
- * @returns {Array<string>|null}
+ * Reorders visible task IDs while keeping filtered-out tasks in their slots.
+ * @param {Array<string>} allIds - IDs in the full task list
+ * @param {Array<string>} orderedVisibleIds - visible IDs in their new order
+ * @returns {Array<string>}
  */
-function reorderVisibleTaskIds(tasks, visibleIds, sourceId, targetId, insertAfter) {
-  if (sourceId === targetId || !visibleIds.includes(sourceId) || !visibleIds.includes(targetId)) {
-    return null;
-  }
-
-  const reorderedVisibleIds = visibleIds.slice();
-  reorderedVisibleIds.splice(reorderedVisibleIds.indexOf(sourceId), 1);
-  const targetIndex = reorderedVisibleIds.indexOf(targetId);
-  reorderedVisibleIds.splice(targetIndex + (insertAfter ? 1 : 0), 0, sourceId);
-
-  const visibleSet = new Set(visibleIds);
-  const orderedIds = tasks.map((task) => task.id);
-  const visiblePositions = [];
-  orderedIds.forEach((id, index) => {
-    if (visibleSet.has(id)) visiblePositions.push(index);
-  });
-  visiblePositions.forEach((position, index) => {
-    orderedIds[position] = reorderedVisibleIds[index];
-  });
-  return orderedIds;
+function reorderVisibleIds(allIds, orderedVisibleIds) {
+  const visibleIds = new Set(orderedVisibleIds);
+  let visibleIndex = 0;
+  return allIds.map((id) =>
+    visibleIds.has(id) ? orderedVisibleIds[visibleIndex++] : id
+  );
 }
 
 /**
- * Computes a recurring task's next date using calendar-day arithmetic.
- * Monthly dates are clamped while preserving their original day when supplied.
- * @param {string} dueDate
- * @param {string} recurrence
- * @param {number} interval
- * @param {number|null} monthlyAnchorDay
- * @returns {string}
+ * Moves an ID to its final index in an ordered list.
+ * @param {Array<string>} ids
+ * @param {string} id
+ * @param {number} targetIndex
+ * @returns {Array<string>}
  */
-function nextRecurrenceDate(dueDate, recurrence, interval = 1, monthlyAnchorDay = null) {
+function moveIdToIndex(ids, id, targetIndex) {
+  const sourceIndex = ids.indexOf(id);
+  if (sourceIndex === -1) return [...ids];
+
+  const reordered = [...ids];
+  reordered.splice(sourceIndex, 1);
+  const finalIndex = Math.max(0, Math.min(targetIndex, reordered.length));
+  reordered.splice(finalIndex, 0, id);
+  return reordered;
+}
+
+/**
+ * Calculates the next date for a recurring task, using calendar dates rather
+ * than timestamps so the result is independent of the local timezone.
+ * @param {string} dueDate - YYYY-MM-DD
+ * @param {Object} recurrence
+ * @returns {string|null}
+ */
+function nextDueDate(dueDate, recurrence) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dueDate || '');
-  if (!match) throw new TypeError('A recurring task needs a valid due date.');
+  if (!match || !recurrence) return null;
 
   const year = Number(match[1]);
   const month = Number(match[2]) - 1;
   const day = Number(match[3]);
-  const parsed = new Date(Date.UTC(year, month, day));
-  if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month || parsed.getUTCDate() !== day) {
-    throw new TypeError('A recurring task needs a valid due date.');
+  const date = new Date(Date.UTC(year, month, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month ||
+    date.getUTCDate() !== day
+  ) return null;
+
+  if (recurrence.frequency === 'daily') {
+    date.setUTCDate(date.getUTCDate() + 1);
+  } else if (recurrence.frequency === 'weekly') {
+    date.setUTCDate(date.getUTCDate() + 7);
+  } else if (recurrence.frequency === 'custom') {
+    const intervalDays = Number(recurrence.intervalDays);
+    if (!Number.isInteger(intervalDays) || intervalDays < 1 || intervalDays > 3650) return null;
+    date.setUTCDate(date.getUTCDate() + intervalDays);
+  } else if (recurrence.frequency === 'monthly') {
+    const monthDay = Number(recurrence.dayOfMonth) || day;
+    const nextMonth = new Date(Date.UTC(year, month + 1, 1));
+    const lastDay = new Date(Date.UTC(nextMonth.getUTCFullYear(), nextMonth.getUTCMonth() + 1, 0)).getUTCDate();
+    nextMonth.setUTCDate(Math.min(monthDay, lastDay));
+    return nextMonth.toISOString().slice(0, 10);
+  } else {
+    return null;
   }
 
-  if (recurrence === 'monthly') {
-    const nextYear = year + Math.floor((month + 1) / 12);
-    const nextMonth = (month + 1) % 12;
-    const lastDay = new Date(Date.UTC(nextYear, nextMonth + 1, 0)).getUTCDate();
-    const anchorDay = Number.isInteger(monthlyAnchorDay) && monthlyAnchorDay >= 1 && monthlyAnchorDay <= 31
-      ? monthlyAnchorDay
-      : day;
-    return `${String(nextYear).padStart(4, '0')}-${String(nextMonth + 1).padStart(2, '0')}-${String(Math.min(anchorDay, lastDay)).padStart(2, '0')}`;
-  }
+  return date.toISOString().slice(0, 10);
+}
 
-  const days = recurrence === 'daily' ? 1 : recurrence === 'weekly' ? 7 : interval;
-  if (!Number.isInteger(days) || days < 1 || days > 365) {
-    throw new TypeError('Recurrence interval must be between 1 and 365 days.');
-  }
-  const next = new Date(Date.UTC(year, month, day + days));
-  return `${String(next.getUTCFullYear()).padStart(4, '0')}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-${String(next.getUTCDate()).padStart(2, '0')}`;
+/**
+ * Creates the next uncompleted occurrence of a recurring task.
+ * @param {Object} task
+ * @returns {Object|null}
+ */
+function createNextOccurrence(task) {
+  const dueDate = nextDueDate(task.dueDate, task.recurrence);
+  if (!dueDate) return null;
+  return {
+    ...task,
+    id: generateId(),
+    dueDate,
+    completed: false,
+    createdDate: nowISO(),
+  };
 }
 
 /* Lets the automated tests load this file in Node. Browsers skip this block. */
@@ -218,7 +239,9 @@ if (typeof module !== 'undefined' && module.exports) {
     debounce,
     capitalize,
     clamp,
-    reorderVisibleTaskIds,
-    nextRecurrenceDate,
+    reorderVisibleIds,
+    moveIdToIndex,
+    nextDueDate,
+    createNextOccurrence,
   };
 }

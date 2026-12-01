@@ -5,9 +5,7 @@
    theme toggling, keyboard shortcuts, and validation.
    ======================================================== */
 
-const taskAppHelpers = typeof module !== 'undefined' && module.exports
-  ? require('./utils.js')
-  : { generateId, nowISO, nextRecurrenceDate, reorderVisibleTaskIds, debounce };
+// FIX A3: date check comes from validation.js (a global in the browser, require() in tests).
 const taskAppValidation = typeof module !== 'undefined' && module.exports
   ? require('./validation.js')
   : { isValidDateOnly };
@@ -92,7 +90,7 @@ class TaskApp {
     const searchInput = document.getElementById('searchInput');
     searchInput.addEventListener(
       'input',
-      taskAppHelpers.debounce((e) => {
+      debounce((e) => {
         this.searchTerm = e.target.value.trim().toLowerCase();
         this._render();
       }, 200)
@@ -144,8 +142,18 @@ class TaskApp {
       );
     });
 
-    document.getElementById('taskRecurrence').addEventListener('change', (e) => {
-      document.getElementById('recurrenceIntervalField').hidden = e.target.value !== 'custom';
+    document.getElementById('taskRecurrence').addEventListener('change', () => {
+      this._updateRecurrenceControls();
+      this.ui.clearFieldError(
+        document.getElementById('taskRecurrence'),
+        document.getElementById('recurrenceError')
+      );
+    });
+    document.getElementById('taskDueDate').addEventListener('input', () => {
+      this.ui.clearFieldError(
+        document.getElementById('taskDueDate'),
+        document.getElementById('dueDateError')
+      );
     });
   }
 
@@ -194,13 +202,25 @@ class TaskApp {
 
   /** Reads the form fields and returns a plain data object. */
   _readForm() {
+    const frequency = document.getElementById('taskRecurrence').value;
+    const dueDate = document.getElementById('taskDueDate').value;
+    const recurrence = frequency
+      ? {
+          frequency,
+          ...(frequency === 'custom'
+            ? { intervalDays: Number(document.getElementById('taskRecurrenceInterval').value) }
+            : {}),
+          ...(frequency === 'monthly'
+            ? { dayOfMonth: Number(dueDate.slice(-2)) }
+            : {}),
+        }
+      : null;
     return {
       title: document.getElementById('taskTitle').value.trim(),
       description: document.getElementById('taskDescription').value.trim(),
       priority: document.getElementById('taskPriority').value,
-      dueDate: document.getElementById('taskDueDate').value,
-      recurrence: document.getElementById('taskRecurrence').value,
-      recurrenceInterval: Number(document.getElementById('recurrenceInterval').value),
+      dueDate,
+      recurrence,
     };
   }
 
@@ -208,15 +228,12 @@ class TaskApp {
   _validateForm(data) {
     const titleInput = document.getElementById('taskTitle');
     const titleError = document.getElementById('titleError');
-    const priorityInput = document.getElementById('taskPriority');
-    const priorityError = document.getElementById('priorityError');
     const dueDateInput = document.getElementById('taskDueDate');
     const dueDateError = document.getElementById('dueDateError');
     const recurrenceInput = document.getElementById('taskRecurrence');
     const recurrenceError = document.getElementById('recurrenceError');
 
     this.ui.clearFieldError(titleInput, titleError);
-    this.ui.clearFieldError(priorityInput, priorityError);
     this.ui.clearFieldError(dueDateInput, dueDateError);
     this.ui.clearFieldError(recurrenceInput, recurrenceError);
 
@@ -232,6 +249,10 @@ class TaskApp {
       return false;
     }
 
+    // FIX A3 (Ashritha): only accept a known priority and a real calendar date.
+    const priorityInput = document.getElementById('taskPriority');
+    const priorityError = document.getElementById('priorityError');
+    this.ui.clearFieldError(priorityInput, priorityError);
     if (!['low', 'medium', 'high'].includes(data.priority)) {
       this.ui.showFieldError(priorityInput, priorityError, 'Please choose a valid priority.');
       priorityInput.focus();
@@ -244,23 +265,25 @@ class TaskApp {
       return false;
     }
 
-    if (!['none', 'daily', 'weekly', 'monthly', 'custom'].includes(data.recurrence)) {
-      this.ui.showFieldError(recurrenceInput, recurrenceError, 'Please choose a valid repeat interval.');
-      recurrenceInput.focus();
-      return false;
-    }
-
-    if (data.recurrence !== 'none' && !data.dueDate) {
-      this.ui.showFieldError(dueDateInput, dueDateError, 'Choose a due date for a repeating task.');
+    if (data.recurrence && !data.dueDate) {
+      this.ui.showFieldError(dueDateInput, dueDateError, 'Choose a due date for a recurring task.');
       dueDateInput.focus();
       return false;
     }
 
-    if (data.recurrence === 'custom' &&
-        (!Number.isInteger(data.recurrenceInterval) || data.recurrenceInterval < 1 || data.recurrenceInterval > 365)) {
-      const intervalInput = document.getElementById('recurrenceInterval');
-      this.ui.showFieldError(intervalInput, recurrenceError, 'Choose an interval from 1 to 365 days.');
-      intervalInput.focus();
+    if (
+      data.recurrence &&
+      data.recurrence.frequency === 'custom' &&
+      (!Number.isInteger(data.recurrence.intervalDays) ||
+        data.recurrence.intervalDays < 1 ||
+        data.recurrence.intervalDays > 3650)
+    ) {
+      this.ui.showFieldError(
+        recurrenceInput,
+        recurrenceError,
+        'Choose a repeat interval from 1 to 3650 days.'
+      );
+      document.getElementById('taskRecurrenceInterval').focus();
       return false;
     }
 
@@ -290,6 +313,10 @@ class TaskApp {
       document.getElementById('titleError')
     );
     this.ui.clearFieldError(
+      document.getElementById('taskRecurrence'),
+      document.getElementById('recurrenceError')
+    );
+    this.ui.clearFieldError(
       document.getElementById('taskPriority'),
       document.getElementById('priorityError')
     );
@@ -297,17 +324,7 @@ class TaskApp {
       document.getElementById('taskDueDate'),
       document.getElementById('dueDateError')
     );
-    this.ui.clearFieldError(
-      document.getElementById('taskRecurrence'),
-      document.getElementById('recurrenceError')
-    );
-    this.ui.clearFieldError(
-      document.getElementById('recurrenceInterval'),
-      document.getElementById('recurrenceError')
-    );
-    document.getElementById('taskRecurrence').value = 'none';
-    document.getElementById('recurrenceInterval').value = '1';
-    document.getElementById('recurrenceIntervalField').hidden = true;
+    this._updateRecurrenceControls();
 
     document.getElementById('submitBtnLabel').textContent = 'Add task';
     document.getElementById('submitBtn')
@@ -322,18 +339,14 @@ class TaskApp {
   /** Creates and saves a new task. */
   _addTask(data) {
     const newTask = {
-      id: taskAppHelpers.generateId(),
+      id: generateId(),
       title: data.title,
       description: data.description,
       priority: data.priority,
       dueDate: data.dueDate,
-      completed: false,
-      createdDate: taskAppHelpers.nowISO(),
       recurrence: data.recurrence,
-      ...(data.recurrence === 'custom' ? { recurrenceInterval: data.recurrenceInterval } : {}),
-      ...(data.recurrence === 'monthly'
-        ? { recurrenceAnchorDay: Number(data.dueDate.slice(-2)) }
-        : {}),
+      completed: false,
+      createdDate: nowISO(),
     };
 
     // FIX #3 (A1): stop here if the save failed, keeping what the user typed.
@@ -378,12 +391,16 @@ class TaskApp {
 
     document.getElementById('taskId').value = taskId;
     document.getElementById('taskTitle').value = task.title;
-    document.getElementById('taskDescription').value = task.description || '';
+    document.getElementById('taskDescription').value = task.description;
     document.getElementById('taskPriority').value = task.priority;
     document.getElementById('taskDueDate').value = task.dueDate || '';
-    document.getElementById('taskRecurrence').value = task.recurrence || 'none';
-    document.getElementById('recurrenceInterval').value = String(task.recurrenceInterval || 1);
-    document.getElementById('recurrenceIntervalField').hidden = task.recurrence !== 'custom';
+    document.getElementById('taskRecurrence').value =
+      task.recurrence && task.recurrence.frequency ? task.recurrence.frequency : '';
+    document.getElementById('taskRecurrenceInterval').value =
+      task.recurrence && task.recurrence.frequency === 'custom'
+        ? task.recurrence.intervalDays
+        : 1;
+    this._updateRecurrenceControls();
 
     document.getElementById('submitBtnLabel').textContent = 'Save changes';
     document.getElementById('submitBtn')
@@ -398,7 +415,6 @@ class TaskApp {
   /** Saves edits to an existing task. */
   _saveEdit(data) {
     const taskId = this.editingTaskId;
-    const existingTask = this.tasks.find((task) => task.id === taskId);
 
     // FIX #3 (A1): stop here if the save failed, keeping the form open with the edits.
     const saved = this._trySave(() =>
@@ -408,12 +424,6 @@ class TaskApp {
         priority: data.priority,
         dueDate: data.dueDate,
         recurrence: data.recurrence,
-        recurrenceInterval: data.recurrence === 'custom' ? data.recurrenceInterval : undefined,
-        recurrenceAnchorDay: data.recurrence === 'monthly'
-          ? existingTask && existingTask.dueDate === data.dueDate
-            ? existingTask.recurrenceAnchorDay || Number(data.dueDate.slice(-2))
-            : Number(data.dueDate.slice(-2))
-          : undefined,
       })
     );
     if (!saved) return;
@@ -439,38 +449,30 @@ class TaskApp {
     const task = this.tasks.find((t) => t.id === taskId);
     if (!task) return;
 
-    const completing = !task.completed;
-    const recurring = completing && task.recurrence && task.recurrence !== 'none';
-    const nextTask = recurring ? {
-      ...task,
-      id: taskAppHelpers.generateId(),
-      dueDate: taskAppHelpers.nextRecurrenceDate(
-        task.dueDate,
-        task.recurrence,
-        task.recurrenceInterval || 1,
-        task.recurrenceAnchorDay
-      ),
-      recurrenceAnchorDay: task.recurrence === 'monthly'
-        ? task.recurrenceAnchorDay || Number(task.dueDate.slice(-2))
-        : undefined,
-      completed: false,
-      createdDate: taskAppHelpers.nowISO(),
-      updatedAt: undefined,
-    } : null;
-
-    const saved = this._trySave(() => recurring
-      ? this.storage.completeTask(this.tasks, taskId, nextTask)
-      : this.storage.updateTask(this.tasks, taskId, { completed: completing })
-    );
+    // FIX #3 (A1): stop here if the save failed, so the tick does not change.
+    const saved = this._trySave(() => {
+      if (!task.completed && task.recurrence && task.dueDate) {
+        const nextTask = createNextOccurrence(task);
+        if (!nextTask) {
+          throw new Error('The next recurring task could not be created. Check its repeat settings.');
+        }
+        return this.storage.completeRecurringTask(this.tasks, taskId, nextTask);
+      }
+      return this.storage.updateTask(this.tasks, taskId, { completed: !task.completed });
+    });
     if (!saved) {
       this._render();
       return;
     }
 
     this._render();
-    this.ui.showToast(recurring
-      ? 'Task completed; next occurrence added.'
-      : task.completed ? 'Marked as active.' : 'Marked as complete.');
+    this.ui.showToast(task.completed ? 'Marked as active.' : 'Marked as complete.');
+  }
+
+  /** Shows the custom interval input only when that repeat option is selected. */
+  _updateRecurrenceControls() {
+    const frequency = document.getElementById('taskRecurrence').value;
+    document.getElementById('customIntervalField').hidden = frequency !== 'custom';
   }
 
   /**
@@ -609,6 +611,7 @@ class TaskApp {
     list.addEventListener('dragend', (e) => {
       const item = e.target.closest('.task-item');
       if (item) item.classList.remove('is-dragging');
+      this.dragSrcId = null;
       // Clean up all drag-over indicators
       list.querySelectorAll('.is-drag-over').forEach((el) =>
         el.classList.remove('is-drag-over')
@@ -635,43 +638,46 @@ class TaskApp {
 
     list.addEventListener('drop', (e) => {
       e.preventDefault();
+      const overItem = e.target.closest('.task-item');
       if (!this.dragSrcId) return;
+
       const visibleItems = [...list.querySelectorAll('.task-item')];
       const visibleIds = visibleItems.map(
         (el) => el.dataset.id
       );
-      let overItem = e.target.closest('.task-item');
-      let insertAfter = false;
-      if (overItem && visibleIds.includes(overItem.dataset.id)) {
+      const srcIndex = visibleIds.indexOf(this.dragSrcId);
+      if (srcIndex === -1) return;
+
+      let insertionIndex;
+      if (overItem) {
+        const tgtIndex = visibleIds.indexOf(overItem.dataset.id);
+        if (tgtIndex === -1 || tgtIndex === srcIndex) return;
         const bounds = overItem.getBoundingClientRect();
-        insertAfter = e.clientY >= bounds.top + bounds.height / 2;
-      } else if (visibleItems.length > 0) {
-        overItem = visibleItems[visibleItems.length - 1];
-        insertAfter = true;
-        for (const item of visibleItems) {
-          const bounds = item.getBoundingClientRect();
-          if (e.clientY < bounds.top + bounds.height / 2) {
-            overItem = item;
-            insertAfter = false;
-            break;
-          }
+        insertionIndex = tgtIndex + (e.clientY > bounds.top + bounds.height / 2 ? 1 : 0);
+      } else {
+        if (visibleItems.length === 0) return;
+        if (e.clientY <= visibleItems[0].getBoundingClientRect().top) {
+          insertionIndex = 0;
+        } else if (e.clientY >= visibleItems[visibleItems.length - 1].getBoundingClientRect().bottom) {
+          insertionIndex = visibleIds.length;
+        } else {
+          return;
         }
       }
-      if (!overItem) return;
 
-      const orderedIds = taskAppHelpers.reorderVisibleTaskIds(
-        this.tasks,
-        visibleIds,
-        this.dragSrcId,
-        overItem.dataset.id,
-        insertAfter
+      const finalIndex = insertionIndex > srcIndex ? insertionIndex - 1 : insertionIndex;
+      const reorderedVisibleIds = moveIdToIndex(visibleIds, this.dragSrcId, finalIndex);
+
+      // Reorder only the visible slots; filtered-out tasks stay in place.
+      const orderedIds = reorderVisibleIds(
+        this.tasks.map((task) => task.id),
+        reorderedVisibleIds
       );
-      if (!orderedIds) return;
 
       // FIX #3 (A1): if the save failed, redraw the list in its old order.
       const saved = this._trySave(() => this.storage.reorderTasks(this.tasks, orderedIds));
 
-      overItem.classList.remove('is-drag-over');
+      if (overItem) overItem.classList.remove('is-drag-over');
       if (!saved) {
         this._render();
         return;
@@ -705,10 +711,6 @@ class TaskApp {
 /* ========================================================
    Bootstrap the app on DOMContentLoaded
    ======================================================== */
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { TaskApp };
-} else {
-  document.addEventListener('DOMContentLoaded', () => {
-    window.app = new TaskApp();
-  });
-}
+document.addEventListener('DOMContentLoaded', () => {
+  window.app = new TaskApp();
+});

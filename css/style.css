@@ -649,6 +649,13 @@ ul {
   background: var(--priority-high-bg);
 }
 
+.badge--recurrence {
+  color: var(--color-link);
+  background: var(--color-accent-soft);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
 .badge--created {
   color: var(--color-text-faint);
   background: transparent;

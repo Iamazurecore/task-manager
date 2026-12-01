@@ -24,8 +24,17 @@ describe('task data validation (A3)', () => {
     expect(validateTask(task('legacy')).valid).toBe(true);
     expect(validateTask(task('weekly', {
       dueDate: '2026-11-30',
-      recurrence: 'weekly',
+      recurrence: { frequency: 'weekly' },
     })).valid).toBe(true);
+    expect(validateTask(task('custom', {
+      dueDate: '2026-11-30',
+      recurrence: { frequency: 'custom', intervalDays: 10 },
+    })).valid).toBe(true);
+    expect(validateTask(task('monthly', {
+      dueDate: '2026-01-31',
+      recurrence: { frequency: 'monthly', dayOfMonth: 31 },
+    })).valid).toBe(true);
+    expect(validateTask(task('plain', { recurrence: null })).valid).toBe(true);
   });
 
   it.each([
@@ -36,7 +45,11 @@ describe('task data validation (A3)', () => {
     ['unsafe ID', { id: 'id"><img>' }],
     ['missing title', { title: '   ' }],
     ['invalid completion value', { completed: 'false' }],
-    ['custom recurrence without interval', { dueDate: '2026-11-30', recurrence: 'custom' }],
+    ['custom recurrence without interval', { dueDate: '2026-11-30', recurrence: { frequency: 'custom' } }],
+    ['custom interval over 3650 days', { dueDate: '2026-11-30', recurrence: { frequency: 'custom', intervalDays: 4000 } }],
+    ['unknown recurrence', { dueDate: '2026-11-30', recurrence: { frequency: 'hourly' } }],
+    ['recurrence as plain text', { dueDate: '2026-11-30', recurrence: 'weekly' }],
+    ['impossible day of month', { dueDate: '2026-11-30', recurrence: { frequency: 'monthly', dayOfMonth: 32 } }],
   ])('rejects a task with %s', (_case, override) => {
     expect(validateTask(task('valid', override)).valid).toBe(false);
   });
@@ -53,6 +66,23 @@ describe('task data validation (A3)', () => {
 
     expect(storage.loadTasks().map((entry) => entry.id)).toEqual(['good']);
     expect(JSON.parse(localStorage.getItem('taskline_tasks'))).toEqual(saved);
+  });
+
+  // Regression for the merge: recurring tasks in Lahari's format must survive
+  // a page reload now that every loaded task is validated.
+  it('keeps recurring tasks after a reload (versioned and old unversioned data)', () => {
+    const storage = new TaskStorage();
+    const recurring = [
+      task('w', { dueDate: '2026-11-30', recurrence: { frequency: 'weekly' } }),
+      task('c', { dueDate: '2026-11-30', recurrence: { frequency: 'custom', intervalDays: 3 } }),
+      task('m', { dueDate: '2026-01-31', recurrence: { frequency: 'monthly', dayOfMonth: 31 } }),
+    ];
+    localStorage.setItem('taskline_tasks', JSON.stringify({ version: 2, tasks: recurring }));
+    expect(storage.loadTasks()).toEqual(recurring);
+
+    localStorage.setItem('taskline_tasks', JSON.stringify([task('old')]));
+    expect(storage.loadTasks()).toEqual([task('old', { recurrence: null })]);
+    expect(JSON.parse(localStorage.getItem('taskline_tasks')).version).toBe(2);
   });
 
   it('rejects invalid data before replacing persisted tasks', () => {
