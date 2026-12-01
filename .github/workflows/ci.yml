@@ -24,6 +24,11 @@ jobs:
       - name: Install test tools
         run: npm ci
 
+      # Lint check (issue #25): fails on real mistakes (undefined names,
+      # unused variables) and on any function with complexity above 15.
+      - name: Lint
+        run: npm run lint
+
       - name: Run tests with coverage
         run: npm run coverage
 
