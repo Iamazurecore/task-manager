@@ -68,9 +68,9 @@ describe('undo delete (#9)', () => {
   it('old trash entries are purged after 30 days, recent ones are kept', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-10-01T12:00:00Z'));
-    let after = storage.deleteTask(tasks, 'a');
+    const after = storage.deleteTask(tasks, 'a');
     vi.setSystemTime(new Date('2026-11-20T12:00:00Z'));
-    after = storage.deleteTask(after, 'b');
+    storage.deleteTask(after, 'b');
     vi.setSystemTime(new Date('2026-11-22T12:00:00Z'));
     storage.purgeTrash(30);
     expect(storage.loadTrash().map((e) => e.task.id)).toEqual(['b']);
