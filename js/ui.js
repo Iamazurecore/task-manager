@@ -102,20 +102,40 @@ class TaskUI {
     );
     li.querySelector('.task-item__title').textContent = String(task.title ?? '');
 
+    // Lint fix (issue #25): each badge is filled by its own small helper below.
+    this._fillDescription(li, task);
+    this._fillPriority(li, task);
+    this._fillDueDate(li, task);
+    this._fillRecurrence(li, task);
+
+    li.querySelector('.badge--created').textContent =
+      `Created ${taskUIHelpers.formatCreatedDate(String(task.createdDate ?? ''))}`;
+
+    return li;
+  }
+
+  /** Adds the description paragraph, if the task has one. */
+  _fillDescription(li, task) {
     if (task.description) {
       const description = document.createElement('p');
       description.className = 'task-item__description';
       description.textContent = String(task.description);
       li.querySelector('.task-item__body').insertBefore(description, li.querySelector('.task-item__meta'));
     }
+  }
 
+  /** FIX A5: priority badge; unknown values get badge--invalid. */
+  _fillPriority(li, task) {
     const priority = task.priority == null ? '' : String(task.priority);
     const knownPriority = ['low', 'medium', 'high'].includes(priority);
     const priorityBadge = li.querySelector('.task-item__meta .badge');
     priorityBadge.classList.add(`badge--${knownPriority ? priority : 'invalid'}`);
     priorityBadge.textContent = taskUIHelpers.capitalize(priority);
     li.dataset.priority = knownPriority ? priority : '';
+  }
 
+  /** Due badge, shown only for a real date; marks overdue tasks. */
+  _fillDueDate(li, task) {
     if (typeof task.dueDate === 'string' && taskUIHelpers.isValidDateOnly(task.dueDate)) {
       const dueBadge = li.querySelector('.badge--due');
       const overdue = !task.completed && taskUIHelpers.isOverdue(task.dueDate);
@@ -123,8 +143,10 @@ class TaskUI {
       dueBadge.classList.toggle('is-overdue', overdue);
       dueBadge.textContent = `${overdue ? 'Overdue · ' : 'Due '}${taskUIHelpers.formatDate(task.dueDate)}`;
     }
+  }
 
-    // B1 (Lahari): repeat label, also written as text.
+  /** B1 (Lahari): repeat label, also written as text. */
+  _fillRecurrence(li, task) {
     const recurrenceLabel = task.recurrence && {
       daily: 'Repeats daily',
       weekly: 'Repeats weekly',
@@ -139,11 +161,6 @@ class TaskUI {
       repeatBadge.textContent = recurrenceLabel;
       li.querySelector('.task-item__meta').insertBefore(repeatBadge, li.querySelector('.badge--created'));
     }
-
-    li.querySelector('.badge--created').textContent =
-      `Created ${taskUIHelpers.formatCreatedDate(String(task.createdDate ?? ''))}`;
-
-    return li;
   }
 
   /**
