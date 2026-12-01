@@ -66,6 +66,70 @@ describe('merging device and cloud tasks (#13)', () => {
   });
 });
 
+// Issue #21: extra edge cases, written and passing BEFORE the merge loop was
+// refactored, so the refactor can be shown not to change any behaviour.
+describe('merge edge cases (safety net for the #21 refactor)', () => {
+  it('a cloud deletion of a task this device never had changes nothing here', () => {
+    const { tasks, upload, changedLocally } = mergeTasks([], [], [row('x', T2, { deleted_at: T2 })]);
+    expect(tasks).toEqual([]);
+    expect(upload).toEqual([]);
+    expect(changedLocally).toBe(false);
+  });
+
+  it('a newer cloud edit brings a task back out of this device\'s trash', () => {
+    const trash = [{ task: task('a'), index: 0, deletedAt: T1 }];
+    const { tasks, changedLocally } = mergeTasks([], trash, [row('a', T2, { data: { title: 'edited elsewhere' } })]);
+    expect(tasks.map((t) => t.title)).toEqual(['edited elsewhere']);
+    expect(tasks[0].updatedAt).toBe(T2);
+    expect(changedLocally).toBe(true);
+  });
+
+  it('a deletion here that is newer than the cloud copy is uploaded as a deletion', () => {
+    const trash = [{ task: task('a'), index: 0, deletedAt: T3 }];
+    const { upload, tasks } = mergeTasks([], trash, [row('a', T2)]);
+    expect(upload).toEqual([{ id: 'a', data: task('a'), updated_at: T3, deleted_at: T3 }]);
+    expect(tasks).toEqual([]);
+  });
+
+  it('a task deleted on both sides, cloud later, changes nothing here', () => {
+    const trash = [{ task: task('a'), index: 0, deletedAt: T1 }];
+    const { tasks, upload, changedLocally } = mergeTasks([], trash, [row('a', T2, { deleted_at: T2 })]);
+    expect(tasks).toEqual([]);
+    expect(upload).toEqual([]);
+    expect(changedLocally).toBe(false);
+  });
+
+  it('an updated cloud copy replaces the task in the same position', () => {
+    const local = [task('a'), task('b'), task('c')];
+    const { tasks } = mergeTasks(local, [], [row('b', T2, { data: { title: 'B2' } })]);
+    expect(tasks.map((t) => t.id)).toEqual(['a', 'b', 'c']);
+    expect(tasks[1].title).toBe('B2');
+  });
+
+  it('a task with no updatedAt falls back to its createdDate', () => {
+    const local = [task('a', { updatedAt: undefined, createdDate: T3 })];
+    const { upload } = mergeTasks(local, [], [row('a', T2)]);
+    expect(upload.map((r) => r.updated_at)).toEqual([T3]);
+  });
+
+  it('a task with no usable time at all is uploaded stamped with now', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T3));
+    const local = [task('a', { updatedAt: undefined, createdDate: 'not a date' })];
+    const { upload } = mergeTasks(local, [], []);
+    expect(upload[0].updated_at).toBe(T3);
+    vi.useRealTimers();
+  });
+
+  it('the input lists are not changed', () => {
+    const local = [task('a')];
+    const remote = [row('b', T2)];
+    const before = JSON.stringify([local, remote]);
+    mergeTasks(local, [], remote);
+    expect(JSON.stringify([local, remote])).toBe(before);
+  });
+});
+
 describe('timestamps for sync (#13)', () => {
   beforeEach(() => localStorage.clear());
 
