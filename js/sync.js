@@ -25,6 +25,67 @@ const toTime = (iso) => {
   return Number.isNaN(t) ? 0 : t;
 };
 
+/* ---- REFACTOR #21: the merge loop (CCN 17) was split into the small,
+   named steps below. Same rules, same results; each step is simple
+   enough to read and test on its own. ---- */
+
+/**
+ * This device's version of a task: the live task, or else its trash entry.
+ * @returns {{deleted: boolean, time: number, task: Object}|null}
+ */
+function localVersion(liveTask, trashEntry) {
+  if (liveTask) {
+    return { deleted: false, time: toTime(liveTask.updatedAt || liveTask.createdDate), task: liveTask };
+  }
+  if (trashEntry) {
+    return { deleted: true, time: toTime(trashEntry.deletedAt), task: trashEntry.task };
+  }
+  return null;
+}
+
+/**
+ * The cloud's version of a task, from its database row.
+ * @returns {{deleted: boolean, time: number, task: Object}|null}
+ */
+function cloudVersion(row) {
+  if (!row) return null;
+  return { deleted: Boolean(row.deleted_at), time: toTime(row.deleted_at || row.updated_at), task: row.data };
+}
+
+/**
+ * Last write wins. Equal times mean both sides already match.
+ * @returns {'upload'|'download'|'none'}
+ */
+function newerSide(mine, theirs) {
+  if (mine && (!theirs || mine.time > theirs.time)) return 'upload';
+  if (theirs && (!mine || theirs.time > mine.time)) return 'download';
+  return 'none';
+}
+
+/** The database row that sends this device's version to the cloud. */
+function uploadRow(id, mine) {
+  const iso = new Date(mine.time || Date.now()).toISOString();
+  return { id, data: mine.task, updated_at: iso, deleted_at: mine.deleted ? iso : null };
+}
+
+/**
+ * Applies a newer cloud version to this device's list.
+ * @returns {{tasks: Array<Object>, changed: boolean}}
+ */
+function applyCloudVersion(tasks, id, theirs, row) {
+  const index = tasks.findIndex((task) => task.id === id);
+  if (theirs.deleted) {
+    // Deleted elsewhere later: remove it here, if it is still showing.
+    if (index < 0) return { tasks, changed: false };
+    return { tasks: tasks.filter((task) => task.id !== id), changed: true };
+  }
+  const incoming = { ...theirs.task, id, updatedAt: row.updated_at };
+  if (index < 0) return { tasks: [incoming, ...tasks], changed: true }; // new here: show at the top
+  const updated = [...tasks];
+  updated[index] = incoming;
+  return { tasks: updated, changed: true };
+}
+
 /**
  * Merges the device's tasks and trash with the cloud rows.
  * Pure function: no storage, no network, easy to test.
@@ -45,48 +106,16 @@ function mergeTasks(localTasks, localTrash, remoteRows) {
   let changedLocally = false;
 
   ids.forEach((id) => {
-    const liveTask = local.get(id);
-    const deleted = trash.get(id);
-    const row = remote.get(id);
-
-    let mine = null;
-    if (liveTask) {
-      mine = { deleted: false, time: toTime(liveTask.updatedAt || liveTask.createdDate), task: liveTask };
-    } else if (deleted) {
-      mine = { deleted: true, time: toTime(deleted.deletedAt), task: deleted.task };
+    const mine = localVersion(local.get(id), trash.get(id));
+    const theirs = cloudVersion(remote.get(id));
+    const side = newerSide(mine, theirs);
+    if (side === 'upload') {
+      upload.push(uploadRow(id, mine));
+    } else if (side === 'download') {
+      const result = applyCloudVersion(tasks, id, theirs, remote.get(id));
+      tasks = result.tasks;
+      changedLocally = changedLocally || result.changed;
     }
-    const theirs = row
-      ? { deleted: Boolean(row.deleted_at), time: toTime(row.deleted_at || row.updated_at), task: row.data }
-      : null;
-
-    // Only on this device, or newer here: send it to the cloud.
-    if (mine && (!theirs || mine.time > theirs.time)) {
-      const iso = new Date(mine.time || Date.now()).toISOString();
-      upload.push({
-        id,
-        data: mine.task,
-        updated_at: iso,
-        deleted_at: mine.deleted ? iso : null,
-      });
-      return;
-    }
-
-    // Only in the cloud, or newer in the cloud: bring it to this device.
-    if (theirs && (!mine || theirs.time > mine.time)) {
-      if (theirs.deleted) {
-        if (liveTask) {
-          tasks = tasks.filter((task) => task.id !== id);
-          changedLocally = true;
-        }
-        return;
-      }
-      const incoming = { ...theirs.task, id, updatedAt: row.updated_at };
-      const index = tasks.findIndex((task) => task.id === id);
-      if (index >= 0) tasks[index] = incoming;
-      else tasks = [incoming, ...tasks]; // new from another device: show at the top
-      changedLocally = true;
-    }
-    // Same time on both sides: nothing to do.
   });
 
   return { tasks, upload, changedLocally };
@@ -156,34 +185,52 @@ class SyncService {
    * @returns {Promise<{ok: boolean, changedLocally?: boolean, uploaded?: number, error?: string, waitingForChoice?: boolean}>}
    */
   async syncNow(userId) {
-    if (!this.client) return { ok: false, error: 'Accounts are not available right now.' };
-    if (this.pendingGuestTasks(userId) > 0) return { ok: false, waitingForChoice: true };
-    if (this.running) return { ok: false, error: 'A sync is already running.' };
+    // REFACTOR #21: split into checks, the sync itself and error wording.
+    const blocked = this._whyCannotSync(userId);
+    if (blocked) return blocked;
     this.running = true;
     try {
-      const { data: rows, error } = await this.client
-        .from('tasks')
-        .select('id, data, updated_at, deleted_at');
-      if (error) return { ok: false, error: syncDeps().friendly(error) };
-
-      const merged = mergeTasks(this.storage.loadTasks(), this.storage.loadTrash(), rows || []);
-
-      if (merged.upload.length > 0) {
-        const { error: upError } = await this.client
-          .from('tasks')
-          .upsert(merged.upload.map((row) => ({ ...row, user_id: userId })));
-        if (upError) return { ok: false, error: syncDeps().friendly(upError) };
-      }
-      if (merged.changedLocally) {
-        this.storage.replaceAll(merged.tasks);
-      }
-      this._saveMeta({ userId, lastSyncedAt: new Date().toISOString() });
-      return { ok: true, changedLocally: merged.changedLocally, uploaded: merged.upload.length };
+      return await this._runSync(userId);
     } catch (error) {
-      return { ok: false, error: error && error.name === 'StorageError' ? error.message : syncDeps().friendly(error) };
+      return { ok: false, error: this._errorMessage(error) };
     } finally {
       this.running = false;
     }
+  }
+
+  /** @returns {Object|null} a result explaining why sync cannot start, or null if it can */
+  _whyCannotSync(userId) {
+    if (!this.client) return { ok: false, error: 'Accounts are not available right now.' };
+    if (this.pendingGuestTasks(userId) > 0) return { ok: false, waitingForChoice: true };
+    if (this.running) return { ok: false, error: 'A sync is already running.' };
+    return null;
+  }
+
+  /** Download, merge, upload, then save the merged list on this device. */
+  async _runSync(userId) {
+    const { data: rows, error } = await this.client
+      .from('tasks')
+      .select('id, data, updated_at, deleted_at');
+    if (error) return { ok: false, error: syncDeps().friendly(error) };
+
+    const merged = mergeTasks(this.storage.loadTasks(), this.storage.loadTrash(), rows || []);
+
+    if (merged.upload.length > 0) {
+      const { error: upError } = await this.client
+        .from('tasks')
+        .upsert(merged.upload.map((row) => ({ ...row, user_id: userId })));
+      if (upError) return { ok: false, error: syncDeps().friendly(upError) };
+    }
+    if (merged.changedLocally) {
+      this.storage.replaceAll(merged.tasks);
+    }
+    this._saveMeta({ userId, lastSyncedAt: new Date().toISOString() });
+    return { ok: true, changedLocally: merged.changedLocally, uploaded: merged.upload.length };
+  }
+
+  /** A storage problem keeps its own message; anything else is made friendly. */
+  _errorMessage(error) {
+    return error && error.name === 'StorageError' ? error.message : syncDeps().friendly(error);
   }
 
   /**
