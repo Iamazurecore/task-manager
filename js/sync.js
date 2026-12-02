@@ -239,7 +239,7 @@ class SyncService {
    * Only call this after a successful sync, so nothing unsynced is lost.
    */
   clearAccountData() {
-    let guestTasks = [];
+    let guestTasks;
     try {
       guestTasks = JSON.parse(localStorage.getItem(GUEST_BACKUP_KEY) || '[]');
       localStorage.removeItem(GUEST_BACKUP_KEY);
