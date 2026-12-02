@@ -4,6 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Taskline — Task Manager</title>
+  <!-- PWA (issue #27): install on Android, Add to Home Screen on iPhone, works offline -->
+  <meta name="description" content="A quiet place to keep your work in order. Works offline." />
+  <meta name="theme-color" content="#c1602b" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Taskline" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="stylesheet" href="css/theme.css" />
   <link rel="stylesheet" href="css/style.css" />
 </head>
@@ -29,6 +39,8 @@
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
         </span>
       </button>
+      <!-- PWA: shown only when the browser says the app can be installed (Android, Chrome, Edge) -->
+      <button id="installBtn" class="account-btn install-btn" type="button" aria-label="Install Taskline as an app" hidden>Install</button>
       <button id="accountBtn" class="account-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="accountPanel">Sign in</button>
       </div>
     </header>
@@ -151,6 +163,20 @@
     <!-- ===================== TOAST ===================== -->
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+    <!-- PWA: iPhone/iPad have no install button, so explain Add to Home Screen -->
+    <aside id="iosInstallHint" class="ios-hint" role="note" aria-label="Add Taskline to your Home Screen" hidden>
+      <img class="ios-hint__icon" src="icons/apple-touch-icon.png" alt="" width="40" height="40" />
+      <p class="ios-hint__text">
+        <strong>Use Taskline like an app.</strong>
+        Tap <span class="ios-hint__share" aria-label="the Share button">Share
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v13"></path><path d="M7 8l5-5 5 5"></path><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"></path></svg></span>,
+        then <strong>Add to Home Screen</strong>.
+      </p>
+      <button class="icon-btn ios-hint__close" type="button" data-action="dismiss-ios-hint" aria-label="Close this tip">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>
+      </button>
+    </aside>
+
     <!-- ===================== FOOTER ===================== -->
     <footer class="footer">
       <p>Taskline keeps everything on this device — your tasks live in this browser's local storage only.</p>
@@ -242,5 +268,6 @@
   <script src="js/sync.js"></script>
   <script src="js/account.js"></script>
   <script src="js/app.js"></script>
+  <script src="js/pwa.js"></script>
 </body>
 </html>

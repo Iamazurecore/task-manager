@@ -42,6 +42,16 @@ export default [
     },
   },
   {
+    // PWA service worker (issue #27): runs in its own worker scope.
+    files: ['sw.js'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'script',
+      globals: { ...globals.serviceworker, module: 'readonly' },
+    },
+    rules: { complexity: ['error', { max: 15 }] },
+  },
+  {
     files: ['tests/**/*.js', '*.mjs'],
     languageOptions: {
       ecmaVersion: 2022,

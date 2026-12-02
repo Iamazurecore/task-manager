@@ -1122,3 +1122,70 @@ kbd {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ===================== PWA (issue #27) ===================== */
+.install-btn {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+/* Keep header button labels on one line on small phones. If the buttons
+   no longer fit beside the logo (e.g. when Install appears on a 360px
+   phone), they move to their own row on the right instead of overflowing. */
+.account-btn {
+  white-space: nowrap;
+}
+
+.header {
+  flex-wrap: wrap;
+  row-gap: 12px;
+}
+
+.header__actions {
+  margin-left: auto;
+}
+
+.ios-hint {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  width: min(480px, calc(100% - 24px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 12px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-lg, var(--shadow-sm));
+  z-index: 40;
+}
+
+.ios-hint[hidden] {
+  display: none;
+}
+
+.ios-hint__icon {
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.ios-hint__text {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.ios-hint__share {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-weight: 600;
+  color: var(--color-accent);
+}
+
+.ios-hint__close {
+  flex-shrink: 0;
+}
