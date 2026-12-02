@@ -112,6 +112,26 @@ Tasks are stored under the key `taskline_tasks` in a versioned object (`{ "versi
 
 ---
 
+## Install on your phone (PWA)
+
+Taskline can be added to a phone's home screen and opens full screen like an app. It also works offline: tasks are saved on the device and sync when you are back online (if signed in).
+
+The app must be opened from its HTTPS address (for example GitHub Pages), not as a file, for this to work.
+
+**Android (Chrome, Edge, Samsung Internet)**
+1. Open the Taskline link.
+2. Tap the **Install** button at the top of the page (or the browser menu, then **Install app**).
+3. Taskline appears with your other apps.
+
+**iPhone / iPad (Safari)**
+Apple does not offer an install button, so the app shows a short tip instead:
+1. Open the Taskline link in **Safari**.
+2. Tap the **Share** button (the square with an arrow).
+3. Scroll down and tap **Add to Home Screen**, then **Add**.
+4. Open Taskline from the new icon on your home screen.
+
+**For developers:** the offline cache is in `sw.js`. If you add, rename or remove a file the app loads, add it to `APP_SHELL` and bump `CACHE_VERSION`, otherwise phones keep the old files. The tests in `tests/pwa.test.js` fail if a file in `APP_SHELL` is missing or a script in `index.html` is not listed.
+
 ## Browser compatibility
 
 Tested in Chrome 120+, Firefox 122+, Safari 17+, Edge 120+.
