@@ -265,7 +265,7 @@
   </aside>
 
   <!-- FEAT #11: Supabase client (vendored, see js/vendor/README.md), then our config -->
-  <script src="js/vendor/supabase.js"></script>
+  <!-- PERF #31: js/vendor/supabase.js is now loaded only when accounts are needed (see auth.js) -->
   <script src="js/config.js"></script>
   <script src="js/utils.js"></script>
   <script src="js/validation.js"></script>

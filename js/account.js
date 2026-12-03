@@ -42,6 +42,9 @@ class AccountPanel {
   }
 
   open() {
+    // PERF #31: start loading accounts now, so Sign in is ready by the time
+    // the user has typed. Guests who never open the panel never load it.
+    if (this.auth.ready) this.auth.ready();
     this.panel.hidden = false;
     this.backdrop.hidden = false;
     // next frame, so the slide-in transition runs
