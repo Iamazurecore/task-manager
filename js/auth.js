@@ -59,35 +59,106 @@ function friendlyAuthError(error) {
   return 'Something went wrong. Please try again.';
 }
 
+// PERF (issue #31): the Supabase library (about 217 KiB) is no longer loaded
+// with the page. Guests never download it; it is loaded when someone opens
+// the account panel, or straight away if a signed-in session is saved.
+const SUPABASE_SCRIPT = 'js/vendor/supabase.js';
+
+/** Adds a <script> to the page and waits for it. @returns {Promise<void>} */
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = src;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error(`Could not load ${src}`));
+    document.head.appendChild(script);
+  });
+}
+
+/** True when Supabase saved a sign-in on this device (key sb-<project>-auth-token). */
+function hasSavedSession() {
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('sb-') && key.endsWith('-auth-token')) return true;
+    }
+  } catch (error) {
+    return false;
+  }
+  return false;
+}
+
 class AuthService {
   /**
    * @param {Object|null} client - a Supabase client, or null when unavailable
+   * @param {Function|null} [loadClient] - PERF #31: creates the client on demand
    */
-  constructor(client) {
+  constructor(client, loadClient = null) {
     this.client = client || null;
+    this.loadClient = loadClient;
+    this.loading = null;
+    this.readyListeners = [];
+    this.changeListeners = [];
   }
 
   /**
    * Builds the service from the page's config, or an unavailable one.
+   * If the Supabase library is already on the page it is used at once;
+   * otherwise it will be loaded the first time accounts are needed.
    * @returns {AuthService}
    */
   static fromConfig() {
     const config = typeof window !== 'undefined' ? window.TASKLINE_CONFIG : null;
-    const lib = typeof window !== 'undefined' ? window.supabase : null;
-    if (!config || !config.supabaseUrl || !config.supabaseKey || !lib || !lib.createClient) {
-      return new AuthService(null);
-    }
+    if (!config || !config.supabaseUrl || !config.supabaseKey) return new AuthService(null);
+    const create = (lib) => lib.createClient(config.supabaseUrl, config.supabaseKey);
     try {
-      return new AuthService(lib.createClient(config.supabaseUrl, config.supabaseKey));
+      if (window.supabase && window.supabase.createClient) return new AuthService(create(window.supabase));
     } catch (error) {
       console.warn('AuthService: Supabase could not start; staying in guest mode', error);
       return new AuthService(null);
     }
+    return new AuthService(null, async () => {
+      await loadScript(SUPABASE_SCRIPT);
+      return create(window.supabase);
+    });
+  }
+
+  /**
+   * PERF #31: makes sure the Supabase client exists, loading it once if needed.
+   * @returns {Promise<boolean>} true when accounts can be used now
+   */
+  async ready() {
+    if (this.client) return true;
+    if (!this.loadClient) return false;
+    if (!this.loading) {
+      this.loading = this.loadClient()
+        .then((client) => this._useClient(client))
+        .catch((error) => {
+          console.warn('AuthService: Supabase could not load; staying in guest mode', error);
+          this.loading = null; // allow another try, e.g. once back online
+          return false;
+        });
+    }
+    return this.loading;
+  }
+
+  /** Calls back with the client once it exists (at once if it already does). */
+  onReady(callback) {
+    if (this.client) callback(this.client);
+    else this.readyListeners.push(callback);
+  }
+
+  _useClient(client) {
+    this.client = client;
+    this.changeListeners.forEach((callback) => this._listen(callback));
+    this.readyListeners.splice(0).forEach((callback) => callback(client));
+    return true;
   }
 
   /** @returns {boolean} true when accounts can be used */
   isAvailable() {
-    return this.client !== null;
+    return this.client !== null || this.loadClient !== null;
   }
 
   /**
@@ -95,7 +166,9 @@ class AuthService {
    * @returns {Promise<Object|null>}
    */
   async getUser() {
-    if (!this.client) return null;
+    // A guest with no saved sign-in: do not download Supabase just to check.
+    if (!this.client && !hasSavedSession()) return null;
+    if (!(await this.ready())) return null;
     const { data } = await this.client.auth.getSession();
     return (data && data.session && data.session.user) || null;
   }
@@ -106,7 +179,7 @@ class AuthService {
   async signUp({ email, password, name }) {
     const invalid = validateCredentials({ email, password, name }, true);
     if (invalid) return { user: null, error: invalid };
-    if (!this.client) return { user: null, error: 'Accounts are not available right now.' };
+    if (!(await this.ready())) return { user: null, error: 'Accounts are not available right now.' };
 
     const { data, error } = await this.client.auth.signUp({
       email: email.trim(),
@@ -124,7 +197,7 @@ class AuthService {
   async signIn({ email, password }) {
     const invalid = validateCredentials({ email, password });
     if (invalid) return { user: null, error: invalid };
-    if (!this.client) return { user: null, error: 'Accounts are not available right now.' };
+    if (!(await this.ready())) return { user: null, error: 'Accounts are not available right now.' };
 
     const { data, error } = await this.client.auth.signInWithPassword({ email: email.trim(), password });
     if (error) return { user: null, error: friendlyAuthError(error) };
@@ -133,7 +206,7 @@ class AuthService {
 
   /** Signs out. Local (guest) tasks are not touched. */
   async signOut() {
-    if (!this.client) return;
+    if (!(await this.ready())) return;
     await this.client.auth.signOut();
   }
 
@@ -143,7 +216,7 @@ class AuthService {
    * @returns {Promise<string|null>} an error message, or null on success
    */
   async deleteAccount() {
-    if (!this.client) return 'Accounts are not available right now.';
+    if (!(await this.ready())) return 'Accounts are not available right now.';
     const { error } = await this.client.rpc('delete_my_account');
     if (error) return friendlyAuthError(error);
     await this.client.auth.signOut();
@@ -155,7 +228,12 @@ class AuthService {
    * @param {Function} callback
    */
   onChange(callback) {
-    if (!this.client) return;
+    // PERF #31: remembered until the client exists, then attached.
+    this.changeListeners.push(callback);
+    if (this.client) this._listen(callback);
+  }
+
+  _listen(callback) {
     this.client.auth.onAuthStateChange((_event, session) => {
       callback((session && session.user) || null);
     });

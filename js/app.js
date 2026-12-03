@@ -37,6 +37,10 @@ class TaskApp {
     this.auth = AuthService.fromConfig();
     // FEAT #13: cloud sync for signed-in users
     this.sync = new SyncService(this.auth.client, this.storage);
+    // PERF #31: Supabase may load later; give sync the client when it does.
+    this.auth.onReady((client) => {
+      this.sync.client = client;
+    });
     this.account = new AccountPanel(this.auth, {
       onToggleTheme: () => this._toggleTheme(),
       notify: (message) => this.ui.showToast(message, 4000),
