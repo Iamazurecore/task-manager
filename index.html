@@ -241,6 +241,13 @@
         <button id="accountMergeKeep" class="btn btn--ghost" type="button">Keep them on this device only</button>
       </div>
       <button id="accountSignOut" class="btn btn--ghost" type="button">Sign out</button>
+      <!-- Sign-out fix: shown when the latest changes could not be backed up -->
+      <div id="accountConfirmSignOut" class="account__confirm" hidden>
+        <p>Your latest changes are not backed up to your account yet, so signing out now would remove them from this device. Connect to the internet and try again, or sign out anyway.</p>
+        <button id="accountSignOutRetry" class="btn btn--primary" type="button">Try again</button>
+        <button id="accountSignOutAnyway" class="btn btn--danger" type="button">Sign out anyway</button>
+        <button id="accountSignOutCancel" class="btn btn--ghost" type="button">Stay signed in</button>
+      </div>
       <div class="account__danger">
         <button id="accountDelete" class="btn btn--subtle" type="button">Delete my account and data</button>
         <div id="accountConfirmDelete" class="account__confirm" hidden>

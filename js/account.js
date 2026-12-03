@@ -84,6 +84,13 @@ class AccountPanel {
 
     document.getElementById('accountTheme').addEventListener('click', () => this.hooks.onToggleTheme());
     document.getElementById('accountSignOut').addEventListener('click', () => this._signOut());
+    // Sign-out fix: choices when the latest changes are not backed up yet.
+    this.confirmSignOut = document.getElementById('accountConfirmSignOut');
+    document.getElementById('accountSignOutRetry').addEventListener('click', () => this._signOut());
+    document.getElementById('accountSignOutAnyway').addEventListener('click', () => this._finishSignOut(false));
+    document.getElementById('accountSignOutCancel').addEventListener('click', () => {
+      this.confirmSignOut.hidden = true;
+    });
     document.getElementById('accountDelete').addEventListener('click', () => {
       this.confirmDelete.hidden = false;
     });
@@ -161,6 +168,9 @@ class AccountPanel {
     const before = this.user ? this.user.id : null;
     this.user = user;
     this._render();
+    // Sign-out fix: signed out in another tab shares this device's storage, so
+    // show what is stored now instead of the old account's list.
+    if (before && !user) this.hooks.onTasksReplaced();
     // FEAT #13: sync once when someone signs in (or the page opens signed in).
     if (user && user.id !== before && this.sync) {
       if (this.sync.pendingGuestTasks(user.id) > 0) this._askAboutGuestTasks();
@@ -200,22 +210,46 @@ class AccountPanel {
     this.hooks.notify(this.mode === 'signup' ? 'Account created. You are signed in.' : 'Signed in.');
   }
 
+  /**
+   * Sign-out fix: after signing out, the account's tasks must not stay on
+   * screen. They are removed from this device only once they are safely in the
+   * cloud; if the last changes could not be backed up, the user is asked first
+   * instead of silently keeping them as if they were guest tasks.
+   */
   async _signOut() {
-    // FEAT #13: save the latest changes to the cloud first. Only then are the
-    // account's tasks removed from this device, so nothing unsynced is lost.
-    const result = this.sync && this.user ? await this.syncNow() : { ok: false };
-    await this.auth.signOut();
-    this._say('');
-    this.mergeChoice.hidden = true;
-    if (result.ok) {
-      this.sync.clearAccountData();
-      this.hooks.onTasksReplaced();
-      this._setUser(null);
-      this.hooks.notify('Signed out. Your tasks are safe in your account.');
-    } else {
-      this._setUser(null);
-      this.hooks.notify('Signed out. The latest changes could not be synced, so your tasks were kept on this device.');
+    this.confirmSignOut.hidden = true;
+    if (!this.user || !this.sync) {
+      await this._finishSignOut(true);
+      return;
     }
+    const result = await this.syncNow();
+    if (result.ok) {
+      await this._finishSignOut(true);
+    } else if (result.waitingForChoice) {
+      // Still deciding about guest tasks: everything on screen is guest data.
+      await this._finishSignOut(true, { keepTasks: true });
+    } else {
+      this.confirmSignOut.hidden = false;
+    }
+  }
+
+  /**
+   * @param {boolean} backedUp - true when the cloud has everything
+   * @param {{keepTasks?: boolean}} [options] - keep what is on this device
+   */
+  async _finishSignOut(backedUp, { keepTasks = false } = {}) {
+    await this.auth.signOut();
+    this.confirmSignOut.hidden = true;
+    this.mergeChoice.hidden = true;
+    this._say('');
+    if (this.sync && !keepTasks) {
+      this.sync.clearAccountData(); // shows only this device's own guest tasks again
+      this.hooks.onTasksReplaced();
+    }
+    this._setUser(null);
+    this.hooks.notify(backedUp
+      ? 'Signed out. Your tasks are safe in your account.'
+      : 'Signed out. Changes that were not backed up were removed from this device.');
   }
 
   async _deleteAccount() {

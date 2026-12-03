@@ -266,7 +266,8 @@ describe('signing out and deleting the account', () => {
     expect(hooks.notify).toHaveBeenCalledWith('Signed out. Your tasks are safe in your account.');
   });
 
-  it('if the last sync failed, sign-out keeps the tasks on this device', async () => {
+  // Sign-out fix: account tasks must never stay on screen as if they were guest tasks.
+  it('if the latest changes are not backed up, it asks first and stays signed in', async () => {
     const auth = fakeAuth({ user: ALICE });
     const sync = fakeSync({ result: { ok: false, error: 'offline' } });
     openPanel({ auth, sync });
@@ -274,8 +275,96 @@ describe('signing out and deleting the account', () => {
 
     $('accountSignOut').click();
     await flush();
+    expect($('accountConfirmSignOut').hidden).toBe(false);
+    expect(auth.signOut).not.toHaveBeenCalled();
     expect(sync.clearAccountData).not.toHaveBeenCalled();
-    expect(hooks.notify).toHaveBeenCalledWith(expect.stringMatching(/kept on this device/));
+    expect($('accountBtn').textContent).toBe('AS');
+
+    $('accountSignOutCancel').click();
+    expect($('accountConfirmSignOut').hidden).toBe(true);
+    expect(auth.signOut).not.toHaveBeenCalled();
+  });
+
+  it('"Try again" signs out and clears the tasks once the backup works', async () => {
+    const auth = fakeAuth({ user: ALICE });
+    const sync = fakeSync({ result: { ok: false, error: 'offline' } });
+    openPanel({ auth, sync });
+    await flush();
+    $('accountSignOut').click();
+    await flush();
+
+    sync.syncNow.mockResolvedValue({ ok: true });
+    $('accountSignOutRetry').click();
+    await flush();
+    expect(auth.signOut).toHaveBeenCalled();
+    expect(sync.clearAccountData).toHaveBeenCalled();
+    expect(hooks.onTasksReplaced).toHaveBeenCalled();
+    expect($('accountConfirmSignOut').hidden).toBe(true);
+    expect(hooks.notify).toHaveBeenCalledWith('Signed out. Your tasks are safe in your account.');
+  });
+
+  it('"Sign out anyway" signs out and removes the account tasks, with a clear warning', async () => {
+    const auth = fakeAuth({ user: ALICE });
+    const sync = fakeSync({ result: { ok: false, error: 'offline' } });
+    openPanel({ auth, sync });
+    await flush();
+    $('accountSignOut').click();
+    await flush();
+
+    $('accountSignOutAnyway').click();
+    await flush();
+    expect(auth.signOut).toHaveBeenCalled();
+    expect(sync.clearAccountData).toHaveBeenCalled();
+    expect($('accountBtn').textContent).toBe('Sign in');
+    expect(hooks.notify).toHaveBeenCalledWith(expect.stringMatching(/not backed up were removed/));
+  });
+
+  it('while the guest-task question is still open, sign-out keeps those guest tasks', async () => {
+    const auth = fakeAuth({ user: ALICE });
+    const sync = fakeSync({ result: { ok: false, waitingForChoice: true } });
+    openPanel({ auth, sync });
+    await flush();
+    $('accountSignOut').click();
+    await flush();
+    expect(auth.signOut).toHaveBeenCalled();
+    expect(sync.clearAccountData).not.toHaveBeenCalled();
+    expect($('accountConfirmSignOut').hidden).toBe(true);
+  });
+
+  it('signed out in another tab: the list is refreshed from storage', async () => {
+    const auth = fakeAuth({ user: ALICE });
+    openPanel({ auth, sync: fakeSync() });
+    await flush();
+    hooks.onTasksReplaced.mockClear();
+    auth.emit(null);
+    expect(hooks.onTasksReplaced).toHaveBeenCalled();
+    expect($('accountBtn').textContent).toBe('Sign in');
+  });
+
+  it('with the real storage and sync code, signing out leaves 0 tasks on screen', async () => {
+    // A pretend Supabase that accepts every download and upload.
+    const ok = Promise.resolve({ data: [], error: null });
+    const client = { from: () => ({ select: () => ok, upsert: () => ok }) };
+    const storage = new globalThis.TaskStorage();
+    const sync = new globalThis.SyncService(client, storage);
+
+    // Alice signed in on this device earlier and has two tasks.
+    localStorage.setItem('taskline_sync_meta', JSON.stringify({ userId: 'user-1' }));
+    storage.saveTasks([
+      { id: 'a', title: 'Old task', description: '', priority: 'medium', dueDate: '2026-11-22', recurrence: null, completed: false, createdDate: '2026-11-20T09:00:00.000Z' },
+      { id: 'b', title: 'Another', description: '', priority: 'low', dueDate: '', recurrence: null, completed: false, createdDate: '2026-11-21T09:00:00.000Z' },
+    ]);
+    expect(storage.loadTasks()).toHaveLength(2);
+
+    openPanel({ auth: fakeAuth({ user: ALICE }), sync });
+    await flush();
+    await flush();
+    $('accountSignOut').click();
+    await flush();
+    await flush();
+
+    expect(storage.loadTasks()).toEqual([]);
+    expect(storage.loadTrash()).toEqual([]);
   });
 
   it('delete asks first; Cancel hides the question', async () => {
